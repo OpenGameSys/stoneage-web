@@ -230,8 +230,13 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		return 101179
 	}
 	id := playerNo(base)
-	if id < 1 {
+	// FreeColor 开着时是全服自由骑乘：人物形象不在 1..13（变身形象、特殊形象）也不至于骑不了——
+	// 行号取不到就按第 1 个人物算；证书骑宠（NewRideNo）还是要行号，id<1 且没开 FreeColor 才直接回 0
+	if id < 1 && !r.FreeColor {
 		return 0
+	}
+	if id < 1 {
+		id = 1
 	}
 	row := func(t [][]int, i int) int { // Lua 表越界时是 nil，当作骑不了
 		if id-1 < len(t) && i < len(t[id-1]) {
