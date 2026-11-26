@@ -225,6 +225,8 @@ export class Field {
   hideOthers = false; // 系统菜单「人物屏蔽」：不画其他玩家
   showNames = true;   // F11：别人头上的名字（nameOverTheHeadFlag）
   corrections = 0;
+  /** 自己走一步时回调（main.ts 用来把自动遇敌的宝石灯同步关掉：服务端走步会取消 stay） */
+  onWalk?: () => void;
   private waitingWarp = false;
   private assets: Assets;
   private net: Connection;
@@ -234,6 +236,7 @@ export class Field {
     this.net = net;
     net.on("Self", (m) => { this.self = new Actor({ id: m.id, kind: "player", name: m.name, sprite: m.sprite, x: 0, y: 0, dir: 0 }); });
     net.on("EnterFloor", (m) => this.enterFloor(m));
+    net.on("StepMs", (m) => { if (m.step > 0) setStepMs(m.step); }); // /wspeed 改走路速度时即时送达
     net.on("MapData", (m) => this.mapData(m));
     net.on("NpcList", (m) => { this.npcLists.set(m.floor, m.npcs); this.npcPending.delete(m.floor); });
     net.on("PosCorrect", (m) => { this.corrections++; this.self?.warpTo(m.x, m.y, m.dir); this.target = null; this.waitingWarp = false; });
@@ -567,6 +570,7 @@ export class Field {
       } else {
         // 先走后等确认：服务端走不通会回 PosCorrect；踩到传送点则等 EnterFloor
         this.net.send({ t: "Move", x: s.x, y: s.y, dir: d });
+        this.onWalk?.(); // 走一步服务端就取消 stay（原地遇敌），客户端同步关掉宝石的亮灯
         s.stepTo(nx, ny, d, now, true);
         if (this.walk[ny * this.width + nx] === 3) { this.waitingWarp = true; this.wantDir = -1; this.target = null; }
       }

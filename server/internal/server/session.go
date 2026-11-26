@@ -534,6 +534,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.Action(id, m.X, m.Y, m.Action)
 	case *proto.Mind:
 		w.Mind(id, m.Icon)
+	case *proto.SetStayEncount:
+		w.SetStayEncount(id, m.On)
 	case *proto.CardExchange:
 		w.CardExchange(id)
 	case *proto.CardDelete:

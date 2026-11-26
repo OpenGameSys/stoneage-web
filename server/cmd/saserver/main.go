@@ -78,6 +78,9 @@ func main() {
 			w := world.New(game, db, log.With("line", gname+n), int64(id))
 			w.GMs = gms
 			w.Rules = rules
+			if game.Ride != nil { // rules.freeRideColor 写在骑宠资料上（data.Ride.Sprite 的查表逻辑读这一格）
+				game.Ride.FreeColor = rules.FreeRideColor
+			}
 			w.Name = gname + n
 
 			if families == nil {

@@ -143,7 +143,7 @@ export class AiWindow {
     ry += this.toggleRow(x, ry, "ai-quick", "快速战斗", this.host.quickBattle(),
       "遇敌不进战斗画面、不播动画，照这里的设定自动打完直接回地图（经验写在聊天栏）。", () => this.host.toggleQuick());
     ry += this.toggleRow(x, ry, "ai-enc", "自动遇敌", this.host.autoEncount(),
-      "在站的格子与旁边一格之间来回走引来敌人；手动移动、换地图或耐久力太低就停。", () => this.host.setAutoEncount(!this.host.autoEncount()));
+      "站着不动也会引来敌人（每几秒一战）；走一步、换地图就停。", () => this.host.setAutoEncount(!this.host.autoEncount()));
     ry += this.row(x, ry, "ai-heal", "补血时机", `耐久力低于 ${s.healAt}％`,
       "自己、宠物或队友的 HP 低于这个比例、或预计会被打死，就先补血（肉优先，再挑够补满的精灵或道具）。",
       (d) => { s.healAt = Math.max(0, Math.min(100, s.healAt + 5 * d)); this.save(); });

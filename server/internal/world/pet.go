@@ -248,7 +248,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
 		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr,
 		Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
-		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
+		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1, FlyCheat: w.Rules.FlyMode}
 	if p.Mag == nil {
 		p.Mag = &battle.MagicSkill{}
 	}

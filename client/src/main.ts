@@ -12,6 +12,7 @@ import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
+import { gem, GEM_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
@@ -349,6 +350,8 @@ const app: App = {
         auto: () => settings.autoBattle || quick,
         quick: () => quick,
     names: () => settings.names,
+        autoEncount: () => back.autoEncount(),
+        setAutoEncount: (on) => { if (on !== back.autoEncount()) back.setAutoEncount(on); },
         aiSettings: () => loadAi(selfStatus?.name ?? ""),
         aiMemory: () => aiMemory(selfStatus?.name ?? ""),
         myAtk: () => selfStatus?.atk ?? 10,
@@ -547,7 +550,7 @@ class FieldScreen implements Screen {
   private moveMode = false; // 原版 MOUSE_CURSOR_MODE_MOVE
   private moveTick = 0;
   private turnAt = 0;
-  private menus = new Menus(ui, {
+  menus = new Menus(ui, {
     get status() { return selfStatus; },
     party: () => party,
     selfId: () => field?.self?.id ?? -1,
@@ -597,12 +600,8 @@ class FieldScreen implements Screen {
     esc: () => keyPressed.has("Escape"),
     currentBgm: () => audio.currentBgm,
     uiSe,
-    autoEncount: () => this.enc !== null,
-    setAutoEncount: (on) => {
-      const s = field?.self;
-      this.enc = on && s && field ? { floor: field.floor, x: s.x, y: s.y, dir: (s.dir + 4) & 7, target: null } : null;
-      chat(this.enc ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
-    },
+    autoEncount: () => this.autoEncount(),
+    setAutoEncount: (on) => this.setAutoEncount(on),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
@@ -611,25 +610,20 @@ class FieldScreen implements Screen {
   });
   private seenSavedAt = 0;
   // 自动遇敌（额外新功能，像外挂的"原地遇敌"）：开启时站的格子与旁边一格之间来回走；target 是这次自己设的目的地
-  private enc: { floor: number; x: number; y: number; dir: number; target: [number, number] | null } | null = null;
+  // 自动遇敌（额外新功能，恶魔宝石）：开着时人在服务端有 stay 标记，站定不动每 5 秒也触发战斗；
+  // 走一步、换地图服务端会自动取消（客户端 back 函数里同步回来）
+  private enc = false;
+  autoEncount(): boolean { return this.enc; } // 战斗画面右下角恶魔宝石的状态
+  /** 开关自动遇敌（恶魔宝石、AI 设定窗口、战斗画面共用）：发给服务端，聊天栏提示 */
+  setAutoEncount(on: boolean) {
+    if (!field?.self) return;
+    this.enc = on;
+    app.net?.send({ t: "SetStayEncount", on });
+    chat(on ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
+  }
 
   /** 自动遇敌的一帧：站定、没有战斗与窗口时，下一步走到另一格；被手动移动、换地图、耐久力太低就停 */
-  private encountFrame(f: Field, now: number) {
-    const e = this.enc, s = f.self;
-    if (!e || !s) return;
-    const stop = (why: string) => { this.enc = null; chat(`自动遇敌停止：${why}`, FONT.RED); };
-    if (f.floor !== e.floor) return stop("换了地图");
-    if (f.wantDir >= 0 || (f.target !== null && f.target !== e.target)) return stop("手动移动");
-    if (battle || modal || this.input || f.follower || s.moving(now) || f.target !== null) return;
-    if (selfStatus && selfStatus.maxHp > 0 && selfStatus.hp * 5 < selfStatus.maxHp) return stop("耐久力太低");
-    if (s.x !== e.x || s.y !== e.y) { e.target = [e.x, e.y]; f.target = e.target; return; }
-    // 先试上次的方向，再按顺序找旁边一格能走、不是传送点的
-    for (let k = 0; k < 8; k++) {
-      const d = (e.dir + k) & 7, nx = e.x + MOVE[d][0], ny = e.y + MOVE[d][1];
-      if (f.plainWalkable(nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
-    }
-    stop("旁边没有可以走的格子");
-  }
+  // 自动遇敌交给服务端的 stay 标记（CHAR_BattleStayLoop），客户端不再自己走格子引怪
 
   leave() { this.input?.remove(); this.input = null; this.menus.leave(); }
 
@@ -694,6 +688,7 @@ class FieldScreen implements Screen {
   gmDetail(m: S2CGmDetail) { this.menus.gm.setDetail(m); }
 
   enter() {
+    field.onWalk = () => { if (this.enc) { this.enc = false; chat("自动遇敌停止：走动了。", FONT.RED); } }; // 走一步服务端取消 stay，宝石灯同步灭
     this.menus.items.inv = inventory; if (pets) this.menus.setPets(pets);
     this.menus.mail.load(selfStatus?.name ?? ""); if (addressBook.length) this.menus.mail.setBook(addressBook);
     if (familyStatus) this.menus.family.status = familyStatus;
@@ -774,7 +769,7 @@ class FieldScreen implements Screen {
     if (keyPressed.has("Ctrl+r") && !modal && !this.input && lastTell) this.openChatInput(`/tell ${lastTell} `);
     f.locked = this.menus.vendor.open || !!f.self?.vendor; // 摆着摊 / 看着摊位不能走（iOnStreetVendor）
     f.wantDir = this.input || battle ? -1 : keyDir(); // 快速战斗中留在地图画面，但不能走
-    this.encountFrame(f, now);
+    // 自动遇敌是服务端的 stay 标记，客户端这边不用每帧做事
 
     // 鼠标操作（原版 map.cpp moveProc / drawGrid / turnAround）
     const onField = mouse.x >= 0 && !modal && !ui.overUi() && f.self !== null && !battle;
@@ -856,6 +851,9 @@ class FieldScreen implements Screen {
     lines.forEach((l, i) => ui.text(8, 548 - (lines.length - i) * 17, l.text, l.color));
     // 完整的聊天记录（额外新功能）：翻页钮上面的钮打开，列出最近 200 行
     if (chatLog.length > 0 && !this.chatWnd && ui.textButton(778, 473, "◆", FONT.YELLOW, "chat-all")) { this.chatWnd = true; this.chatWndScroll = 0; }
+    // 右下角的恶魔宝石（额外新功能）：灰色 = 自动遇敌关、亮起 = 开，点一下切换
+    if (gem.frame(ui, GEM_POS[0], GEM_POS[1], this.enc, "gem-enc") && !battle) this.setAutoEncount(!this.enc);
+    if (ui.hovered("gem-enc")) ui.bottomLine = this.enc ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {
@@ -1020,6 +1018,7 @@ function drawLoading(text: string, p: number) {
   }
   app.go(new LoginScreen(app));
   requestAnimationFrame(frame);
+  gem.init(assets); // 右下角的恶魔宝石（自动遇敌开关，地图与战斗画面都显示）
   // 原版鼠标光标（CG_MOUSE_CURSOR，原版画在鼠标点 +16,+16 处）。做成 CSS 光标由系统绘制，不随帧率卡顿
   const cur = await assets.imageCanvas(CG.MOUSE_CURSOR);
   if (cur) {

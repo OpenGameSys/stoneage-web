@@ -1,13 +1,13 @@
 # saserver 的设定。相对路径以本文件所在的目录为准。
 # 同目录的 config.local.yaml 里写的项目会盖掉这里的。
 
-addr: 127.0.0.1:8800      # 监听地址；要让别的机器连进来就改成 0.0.0.0:8800
+addr: 0.0.0.0:8800        # 监听地址；要让别的机器连进来就改成 0.0.0.0:8800
 data: gamedata            # 原版服务端数据（map/、npc/、item/、battle/……）
 db: bin/saserver.db       # SQLite 数据库（账号、角色、家族……），第一次启动时建立
 assets: assets            # 从原客户端导出的资源（tools/asset-export）
 client: client            # 客户端页面（index.html 与 node client/build.mjs 产生的 dist/）
 origins: []               # 额外允许连 WebSocket 的页面来源，例如 [https://example.com]；默认只允许同源
-gms: []                   # GM 的账号名（登录用的账号，可以多个，例如 [admin, tester1]）：系统窗口多一个"GM 指令"选单，别人看不到也用不了
+gms: [gznofeng]           # GM 的账号名（登录用的账号，可以多个，例如 [admin, tester1]）：系统窗口多一个"GM 指令"选单，别人看不到也用不了
 
 # 大区与线路：每条线路是一个独立的世界，账号与角色共用，家族所有线路共用
 groups:
@@ -23,9 +23,13 @@ rules:
   expRate: 1              # 战斗经验倍率
   shareExp: true          # 经验共享：战斗结束时还在场的人物、出战宠物、骑宠都拿一样多的经验；false 是原版的谁打倒谁拿
   dropRate: 1             # 战利品机率倍率
-  walkSpeed: 1            # 走路速度倍数（0.25..4，1 是原版）
-  battleSpeed: 1          # 战斗演出的速度倍数（0.25..4，1 是原版）：走过去、走回来与攻击等动作动画一起加速
+  walkSpeed: 3            # 走路速度倍数（0.25..16，1 是原版）
+  battleSpeed: 5          # 战斗演出的速度倍数（0.25..16，1 是原版）：走过去、走回来与攻击等动作动画一起加速
+  missileSpeed: 0.5       # 战斗里飞行物（弓箭、投掷斧、碎石器）的速度倍数（0.25..4，1 是原版每帧 32 像素）
+  flySpeed: 0.25          # 被击飞后飞出画面的速度倍数（0.25..4，1 是原版每帧 63 像素；0.25 是原版的 1/4，已到底）
   enemyGuardRate: 0.5     # 敌人选防御的机会倍率（0..1；1 原版，0 敌人不防御）
+  flyMode: true           # GM 爽感模式：玩家与宠物的攻击对野怪必定一下打飞（只在野外遇怪生效，任务 / NPC 战照常；/flymode 可运行时切换，重启后回到这里的值）
+  freeRideColor: true     # GM 自由骑乘：四色老虎与雷龙不限人物发色，谁都能骑（证书骑宠、庄园骑宠照旧；/freeride 可运行时切换，重启后回到这里的值）
   petDeathLoss: 0         # 宠物在对敌人的战斗里倒下时扣掉几级的成长（0..10；0 不扣，原版只扣忠诚度）
   encounterRate: 1        # 遇敌机率倍率（0 不会遇敌）
   turnTime: 30            # 每回合选指令的秒数（5..300）

@@ -506,14 +506,30 @@ func (w *World) walkSpeed() float64 {
 
 // battleSpeedPct 是 rules.battleSpeed 的百分比（BattleStart.speed，客户端 battle.ts 用它加速演出）。
 func (w *World) battleSpeedPct() int {
-	if w.Rules.BattleSpeed <= 0 {
+	return w.speedPct(w.Rules.BattleSpeed)
+}
+
+// speedPct 是速度倍数的百分比（BattleStart 的 speed 类栏位都是它）：没设或非正数当 1（100%）。
+func (w *World) speedPct(v float64) int {
+	if v <= 0 {
 		return 100
 	}
-	return int(w.Rules.BattleSpeed*100 + 0.5)
+	return int(v*100 + 0.5)
 }
 
 // clientStepMs 是客户端自己走一格要用的毫秒数（EnterFloor.step）：原版 260 ms 除以速度倍数。
 func (w *World) clientStepMs() int { return int(260/w.walkSpeed() + 0.5) }
+
+// sendStepMs 把现在的走路步速广播给所有不在战斗 / 观战里的玩家（StepMs；战斗中的出战斗时按 EnterFloor 的 step 生效）。
+// /wspeed 改 Rules.WalkSpeed 后调用，立即生效。
+func (w *World) sendStepMs() {
+	msg := &proto.StepMs{Step: w.clientStepMs()}
+	for _, e := range w.players {
+		if e != nil && e.client != nil && e.fight == nil && e.watch == nil {
+			e.client.Send(msg)
+		}
+	}
+}
 
 // takeStepToken 是简单的令牌桶：平均不快于 MinStepGap / walkSpeed 一步，允许 StepBurst 步的突发。
 func (w *World) takeStepToken(e *entity) bool {

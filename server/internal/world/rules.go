@@ -36,6 +36,17 @@ type Rules struct {
 	PetDeathLoss float64
 	// EnemyGuardRate 是敌人选"防御"的机会的倍率（额外新功能）：行动方针 gu 的权重乘上它，1 = 原版，0 = 敌人不防御；预设 0.5
 	EnemyGuardRate float64
+	// FlyMode 是额外新功能（GM 爽感模式，config.yaml 的 rules.flyMode / GM 的 /flymode）：开着时玩家与宠物的攻击对野怪必定一下击飞。
+	// 只在野外遇怪的战斗生效（任务 / NPC 战照常）；config.yaml 的值是初始状态，/flymode 只改运行时的 World.Rules，重启后回到文件里的值。
+	FlyMode bool
+	// FreeRideColor 是额外新功能（config.yaml 的 rules.freeRideColor / GM 的 /freeride）：开着时四色老虎与雷龙不受人物发色（原形象）
+	// 的配对限制——任何人物都能骑任何颜色的老虎（CommonPetList）与雷龙等固定配对宠（CommonPetList1），骑乘形象按人物编号查表。
+	// 证书骑宠与庄园骑宠不受影响；config.yaml 的值是初始状态，/freeride 只改运行时的 World.Rules，重启后回到文件里的值。
+	FreeRideColor bool
+	// MissileSpeed / FlySpeed 是额外新功能（config.yaml 的 rules.missileSpeed / flySpeed）：战斗演出里飞行物（弓箭、投掷斧、
+	// 碎石器）与被击飞时飞出画面的速度倍数，1 是原版（每帧 32 / 63 像素），0.5 是慢一倍。随 BattleStart 送给客户端。
+	MissileSpeed float64
+	FlySpeed     float64
 }
 
 // DefaultRules 是原版的规则，另外经验共享预设开着。
@@ -43,7 +54,7 @@ func DefaultRules() Rules {
 	return Rules{ExpRate: 1, ShareExp: true, DropRate: 1, EncounterRate: 1, TurnTime: TurnTime, LevelUpPoints: LevelUpPoints,
 		GroundItem: itemDeleteTime, GroundPet: petDeleteTime, GroundGold: goldDeleteTime, FamilyFee: fmFee,
 		NoEscapeFloors: []int{12345, 142, 40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010, 8252, 8253, 8254, 8256},
-		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5}
+		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, FlyMode: false, FreeRideColor: false, MissileSpeed: 1, FlySpeed: 1}
 }
 
 // scaleExp 乘上经验倍率（至少 1，打倒了就有经验）。

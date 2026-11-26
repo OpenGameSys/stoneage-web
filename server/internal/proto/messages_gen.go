@@ -310,6 +310,12 @@ type Mind struct {
 
 func (*Mind) MsgType() string { return "Mind" }
 
+type SetStayEncount struct {
+	On bool `json:"on,omitempty"`
+}
+
+func (*SetStayEncount) MsgType() string { return "SetStayEncount" }
+
 type Trade struct {
 	Cmd    string `json:"cmd,omitempty"`
 	Slot   int    `json:"slot,omitempty"`
@@ -1100,15 +1106,17 @@ type Pong struct {
 func (*Pong) MsgType() string { return "Pong" }
 
 type BattleStart struct {
-	Field    int             `json:"field,omitempty"`
-	MySlot   int             `json:"mySlot,omitempty"`
-	TurnTime int             `json:"turnTime,omitempty"`
-	Surprise int             `json:"surprise,omitempty"`
-	Fighters []BattleFighter `json:"fighters,omitempty"`
-	Pvp      bool            `json:"pvp,omitempty"`
-	Event    bool            `json:"event,omitempty"`
-	Watch    bool            `json:"watch,omitempty"`
-	Speed    int             `json:"speed,omitempty"`
+	Field        int             `json:"field,omitempty"`
+	MySlot       int             `json:"mySlot,omitempty"`
+	TurnTime     int             `json:"turnTime,omitempty"`
+	Surprise     int             `json:"surprise,omitempty"`
+	Fighters     []BattleFighter `json:"fighters,omitempty"`
+	Pvp          bool            `json:"pvp,omitempty"`
+	Event        bool            `json:"event,omitempty"`
+	Watch        bool            `json:"watch,omitempty"`
+	Speed        int             `json:"speed,omitempty"`
+	MissileSpeed int             `json:"missileSpeed,omitempty"`
+	FlySpeed     int             `json:"flySpeed,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
@@ -1146,6 +1154,12 @@ type Inventory struct {
 
 func (*Inventory) MsgType() string { return "Inventory" }
 
+type StepMs struct {
+	Step int `json:"step,omitempty"`
+}
+
+func (*StepMs) MsgType() string { return "StepMs" }
+
 // Message 是所有消息共有的接口。
 type Message interface{ MsgType() string }
 
@@ -1175,6 +1189,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Action{}
 	case "Mind":
 		m = &Mind{}
+	case "SetStayEncount":
+		m = &SetStayEncount{}
 	case "Trade":
 		m = &Trade{}
 	case "Party":

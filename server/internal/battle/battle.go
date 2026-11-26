@@ -131,6 +131,10 @@ type Fighter struct {
 	Flown    bool
 	ultimate int
 
+	// FlyCheat 是 GM 的 /flymode（爽感模式，不存档）：这个玩家（与它出战的宠物）的攻击对野怪（Enemy()）
+	// 必定一下击飞（ATT_AKO2）。只有野外遇怪的战斗开着——任务 / NPC 战在 startBattleWith 里清掉。世界层传入。
+	FlyCheat bool
+
 	FixAtk, FixDef, FixQuick int // 不含临时加成的工作值（WORKFIXSTR / FIXTOUGH / FIXDEX）
 	fixed                    bool
 
@@ -300,7 +304,8 @@ type Event struct {
 	ActorMP int
 	// 远程武器的演出（原版 BB|w0..2 与 BO）：0 近战、1 弓（射箭）、2 投掷斧、3 碎石器、4 回力镖（打一整排，一次飞过去）
 	Shoot int
-	// Fly：这一下把目标击飞了（BENT_FLG_ULTIMATE）：1 累计伤害到了（ATT_AKO1）、2 一下就到（ATT_AKO2）；目标同时 Dead
+	// Fly：这一下把目标击飞了（BENT_FLG_ULTIMATE）：1 累计伤害到了（ATT_AKO1）、2 一下就到（ATT_AKO2）；
+	// 3 flymode 必飞（额外新功能）：撞墙弹回再飞出画面的演出（客户端 battle.ts）；目标同时 Dead
 	Fly int
 	// Icon：攻击者头上的技能图示（oft.cpp 6448-6530 set_damage_num 编号）：1 破除防御、2 E啮齿、3..6 强化攻击（地水火风）、7..10 属性转换、11 狂狮怒吼、12 爆裂 / 自爆
 	Icon int
@@ -958,17 +963,23 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	// 击飞（BATTLE_DamageSub 的 IsUltimate / BENT_FLG_ULTIMATE）：一下 ≥ 最大 HP × 1.2 + 20 直接击飞（2）；
 	// 否则累计这场挨的伤害（CHAR_WORKULTIMATE），到了也击飞（1）。雷尔不会被击飞（_PETSKILL_LER）。
+	// 攻方开着 FlyCheat（GM /flymode）时对野怪杀死的那一下改成撞墙弹飞的演出（额外新功能）：
+	// 只改演出（fly=3），不再像原来那样把没死的怪也请出战斗——预期是怪物死了才飞。
 	if full > 0 && d.Sprite != 101813 && d.Sprite != 101814 {
 		thr := int(float64(d.MaxHP)*1.2 + 20)
-		if full >= thr {
+		if a.FlyCheat && d.Enemy() && e.Dead {
+			e.Fly = 3 // flymode：杀死野怪的那一下撞墙弹飞（额外新功能）
+		} else if full >= thr {
 			e.Fly = 2
 		} else if d.ultimate += dmg; d.ultimate >= thr {
 			e.Fly = 1
 		}
 		if e.Fly > 0 {
 			d.ultimate = 0
-			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
-			d.KilledBy, d.KilledRide = a.Slot, a.riding()
+			if e.Fly != 3 { // flymode 的撞墙弹飞只是演出：怪本来就已经死了，不动 HP / 离场逻辑
+				d.HP, d.Flown, e.Dead, cont = 0, true, true, false
+				d.KilledBy, d.KilledRide = a.Slot, a.riding()
+			}
 		}
 	}
 	if dmg > 0 && o.status > 0 && d.HP > 0 && b.statusCheck(a, d, o.status) {

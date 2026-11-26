@@ -31,6 +31,9 @@ type Ride struct {
 	ManorFloors  [][]int  // Pointpetlist 的楼层（族长家）
 	ManorKind    []int    // Pointpetlist 的守护精灵（0 光明 1 黑暗）
 	ManorRideNo  [][]int  // PointRideNoList[人物编号-1][i]
+	// FreeColor 是 GM 的自由骑乘开关（rules.freeRideColor，世界层在加载完资料后写到这一格）：
+	// 开着时 Sprite() 不看人物发色——任何人物都能骑四色老虎（CommonPetList）与固定配对宠（CommonPetList1），骑乘形象按人物编号查表。
+	FreeColor bool
 }
 
 // luaTables 读出 "名字 = {...}" 形式的数字表（嵌套的表、字串略过不管，只收数字）。
@@ -244,14 +247,16 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		}
 	}
 	for i := 0; id-1 < len(r.PlayerColor) && i < len(r.PlayerColor[0]); i++ {
-		if (row(r.PlayerColor, i) == base || base >= 100700 && base < 108400) && i < len(r.CommonPets) && pet == r.CommonPets[i] {
+		// 四色老虎：原版各发色的人物只能骑对应颜色的那只；FreeColor（rules.freeRideColor）开着时不看发色，任何人物都能骑
+		if (row(r.PlayerColor, i) == base || base >= 100700 && base < 108400 || r.FreeColor) && i < len(r.CommonPets) && pet == r.CommonPets[i] {
 			if s := row(r.CommonRideNo, i); s > 0 {
 				return s
 			}
 		}
 	}
 	for _, c := range r.Common1 {
-		if len(c) >= 3 && c[1] == base && c[2] == pet {
+		// 雷龙等固定配对：原版要人物原形象完全对上；FreeColor 开着时不看配对，骑乘形象取第一组（查表时超出的人物编号取不到，就用同一宠物第一组的）
+		if len(c) >= 3 && (c[1] == base || r.FreeColor) && c[2] == pet {
 			return c[0]
 		}
 	}

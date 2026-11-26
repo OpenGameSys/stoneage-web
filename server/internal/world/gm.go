@@ -53,6 +53,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "角色", Cmd: "/luck", Name: "设定运气", Args: []string{"运气"}, Kinds: []string{"opt:1|2|3|4|5"}, Defaults: []string{"5"}, Hint: "影响会心、捕获等（原版每个游戏日重抽）"},
 	{Group: "角色", Cmd: "/hp", Name: "设定耐久力", Args: []string{"HP"}, Kinds: []string{""}, Defaults: []string{"1"}, Hint: "现在的 HP（不超过最大值），测补血用"},
 	{Group: "角色", Cmd: "/mp", Name: "设定气力", Args: []string{"MP"}, Kinds: []string{""}, Defaults: []string{"0"}, Hint: "现在的 MP（不超过最大值）"},
+	{Group: "角色", Cmd: "/wspeed", Name: "走路加速", Args: []string{"倍数"}, Kinds: []string{""}, Defaults: []string{"2"},
+		Hint: "走路速度倍数（0.25..16，1 原版）：全服立即生效；战斗与观战中的人出战斗后生效"},
 	{Group: "角色", Cmd: "/bspeed", Name: "战斗加速", Args: []string{"倍数"}, Kinds: []string{""}, Defaults: []string{"3"},
 		Hint: "战斗演出快慢（0.25..16，1 是原版，推荐 3），下一场战斗生效；改 config.yaml 的 rules.battleSpeed 可永久固定"},
 	{Group: "角色", Cmd: "/sprite", Name: "切换形象", Args: []string{"形象号"}, Kinds: []string{""}, Defaults: []string{"100700"},
@@ -78,6 +80,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "战斗", Cmd: "/encount", Name: "立即遇敌", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", ""},
 		Hint: "不填敌人就按这里的遇敌区域开打；填了敌人编号就跟它单挑（哪里都行，等级不填用它的最低等级）"},
 	{Group: "战斗", Cmd: "/noenc", Name: "不遇敌", Hint: "切换：走路不会遇敌"},
+	{Group: "战斗", Cmd: "/flymode", Name: "必击飞", Hint: "切换：玩家与宠物的攻击对野怪必定一下打飞（爽感模式；只在野外遇怪生效，任务 / NPC 战照常；重启后回到 config.yaml 的 flyMode）"},
+	{Group: "宠物", Cmd: "/freeride", Name: "自由骑乘", Hint: "切换：四色老虎与雷龙不限人物发色，谁都能骑（证书骑宠、庄园骑宠照旧；重启后回到 config.yaml 的 freeRideColor）"},
 	{Group: "其他", Cmd: "/war", Name: "家族对战", Args: []string{"对战场", "设成"}, Kinds: []string{"", "opt:prepare|fight|end|clear|show"}, Defaults: []string{"1", "show"},
 		Hint: "对战场 1..4 庄园、11..15 家族 PK 场：prepare 现在可进场、fight 马上开打、end 立刻判胜负、clear 清掉排程"},
 	{Group: "其他", Cmd: "/event", Name: "任务旗标", Args: []string{"编号", "设成"}, Kinds: []string{"", "opt:done|now|clear"}, Defaults: []string{"", "done"}, Hint: "done 做完、now 进行中、clear 清掉"},
@@ -279,6 +283,19 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			n++
 		}
 		reply("在线 %d 人：%s", n, b.String())
+	case "/wspeed": // /wspeed 倍数：走路速度（0.25..16），立即对所有在线玩家生效（广播 StepMs；战斗与观战中的人出战斗后按 EnterFloor 的 step 生效）
+		if len(f) < 2 {
+			bad = true
+			return usage()
+		}
+		v, err := strconv.ParseFloat(f[1], 64)
+		if err != nil || v < 0.25 || v > 16 {
+			bad = true
+			return usage()
+		}
+		w.Rules.WalkSpeed = v
+		w.sendStepMs()
+		reply("走路速度设为 %g 倍（已即时生效）", v)
 	case "/bspeed": // /bspeed 倍数：战斗演出速度（0.25..16），下一场战斗生效
 		if len(f) < 2 {
 			bad = true
@@ -315,6 +332,24 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		} else {
 			e.noenemy = math.MaxInt32
 			reply("不会遇敌了（再按一次恢复）")
+		}
+	case "/flymode": // 切换爽感模式：玩家与宠物的攻击对野怪必定一下击飞（rules.flyMode，初始值在 config.yaml，重启后回到文件里的值）
+		if w.Rules.FlyMode {
+			w.Rules.FlyMode = false
+			reply("必击飞已关闭（重启后回到 config.yaml 的 flyMode 设定）")
+		} else {
+			w.Rules.FlyMode = true
+			reply("必击飞已开启：所有玩家与宠物的攻击对野怪必定打飞（只在野外遇怪生效；任务 / NPC 战照常；重启后回到 config.yaml 的 flyMode）")
+		}
+	case "/freeride": // 切换自由骑乘：四色老虎与雷龙不限人物发色（rules.freeRideColor 写在 data.Ride.FreeColor，初始值在 config.yaml，重启后回到文件里的值）
+		w.Rules.FreeRideColor = !w.Rules.FreeRideColor
+		if w.game.Ride != nil {
+			w.game.Ride.FreeColor = w.Rules.FreeRideColor
+		}
+		if w.Rules.FreeRideColor {
+			reply("自由骑乘已开启：所有人物都能骑四色老虎与雷龙（不限发色；证书骑宠、庄园骑宠照旧；重启后回到 config.yaml 的 freeRideColor）")
+		} else {
+			reply("自由骑乘已关闭：老虎按发色配对、雷龙按固定配对（重启后回到 config.yaml 的 freeRideColor 设定）")
 		}
 	case "/encount": // /encount [敌人编号 [等级]]：不带参数按遇敌区域；带编号就和那一种敌人单挑（测试没有图的敌人、技能等）
 		if e.fight != nil {

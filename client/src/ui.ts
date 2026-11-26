@@ -118,7 +118,9 @@ export class Ui {
    * 悬停时照原版 HitMouseCursor（hitFlag 2）在图外围 2 像素画闪烁的框；highlight 为 false 相当于 hitFlag 1。
    */
   image(num: number, x: number, y: number, id?: string, rawIndex = false, highlight = true): boolean {
-    const idx = rawIndex || num >= 1000000 ? num : this.assets.tile(num);
+    // 道具图标不是地图图号（自定义道具的图标号如 50048 不在图号表里），表里查不到就当图像索引用：
+    // 图像索引里没有这张图时 image() 回 null，仍然什么都不画
+    const idx = rawIndex || num >= 1000000 ? num : this.assets.tile(num) ?? num;
     if (idx === undefined) return false;
     const e = this.assets.image(idx);
     if (!e || e.page < 0) return false;

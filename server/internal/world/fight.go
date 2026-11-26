@@ -127,8 +127,17 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq}
+	// /flymode（rules.flyMode）只在野外遇怪的战斗生效：任务（onEnd）与 NPC（npc）开的战斗不带 FlyCheat
+	noFly := npc != nil || onEnd != nil
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
+		if noFly {
+			for _, f := range []*battle.Fighter{b.F[i], b.F[i + battle.SideOffset]} {
+				if f != nil {
+					f.FlyCheat = false
+				}
+			}
+		}
 	}
 	for _, f := range enemies {
 		b.Add(f)
@@ -192,7 +201,9 @@ func (w *World) sendBattleStart(m *entity, field, surprise int) {
 	b := m.fight.b
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
 		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
-		Speed: w.battleSpeedPct()}
+		Speed:        w.battleSpeedPct(),
+		MissileSpeed: w.speedPct(w.Rules.MissileSpeed), // 飞行物（弓箭等）与击飞的速度倍数（额外新功能，rules.missileSpeed / flySpeed）
+		FlySpeed:     w.speedPct(w.Rules.FlySpeed)}
 	for _, f := range b.F {
 		if f != nil {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
@@ -272,7 +283,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1}
+		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, FlyCheat: w.Rules.FlyMode}
 	if wp := w.weapon(e.inv); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -639,6 +650,8 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	res.Level = c.Level
 	e.client.Send(res)
+	// 战斗期间若 /wspeed 改过走路速度，这里补发新步速（战斗中收不到广播）
+	e.client.Send(&proto.StepMs{Step: w.clientStepMs()})
 	if pvp {
 		w.duelResult(e, ft)
 		if p.HP <= 0 || p.Escaped {
