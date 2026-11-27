@@ -46,7 +46,9 @@ type battleRoom struct {
 	field int                                    // 战斗背景（加入的人用同一张）
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
-	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
+	// ending 是 endBattle 结算中：此时 endMember 会逐个清掉成员的 fight，不能再对房间做回合结算（tryResolve 会撞到 nil）
+	ending   bool
+	watchers []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
 // member 是站在 slot（或它的宠物位置 slot+5）的玩家。
@@ -462,10 +464,10 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 // 复制体不算：它的指令由 resolveTurn 开头注入。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
-		if isClone(m) {
+		ft := m.fight
+		if isClone(m) || ft == nil { // fight 已结算清掉（endMember）的人不再等它的指令
 			continue
 		}
-		ft := m.fight
 		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
 			return
 		}
@@ -514,6 +516,9 @@ func (w *World) resolveTurn(room *battleRoom) {
 	}
 	// 逃走的人马上离开战斗（BATTLE_Exit），其他人继续打；被击飞的人也离开（BATTLE_UltimateExtra），传回记录点
 	for _, m := range append([]*entity(nil), room.members...) {
+		if m.fight == nil { // 前面的人离场时把它一并带走了（拆队收复制体）
+			continue
+		}
 		p := room.b.F[m.fight.slot]
 		if !p.Escaped && !p.Flown {
 			continue
@@ -586,10 +591,15 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
 	}
+	room.ending = true // 结算中：removePartner / leaveParty 等不能再对这个房间做回合结算
+	defer func() { room.ending = false }()
 	result := ""
 	members := append([]*entity(nil), room.members...)
 	for i, m := range members {
-		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+		if m.fight == nil { // 结算前面的人时被带走了（拆队收复制体）
+			continue
+		}
+		flown := m.fight.b.F[m.fight.slot].Flown
 		r := w.endMember(m, win)
 		if i == 0 {
 			result = r

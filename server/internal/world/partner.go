@@ -192,6 +192,8 @@ func (w *World) removePartner(clone, src *entity, msg string) {
 				room.timer.Stop()
 			}
 			w.endWatchers(room)
+		} else if room.ending { // endBattle 结算中：房间正在收尾，不能再触发回合结算（endMember 清掉的 fight 会撞 nil）
+			// 只把它从结算名单上拿掉，剩下的照常
 		} else {
 			w.tryResolve(room)
 		}
@@ -235,7 +237,7 @@ func (w *World) cleanupClones(e *entity) {
 // 即 pickTarget(-1) 的随机目标），这样 tryResolve 不会因为复制体没有指令而卡住。
 func (w *World) resolveClones(room *battleRoom) {
 	for _, m := range room.members {
-		if !isClone(m) {
+		if !isClone(m) || m.fight == nil { // 结算中途 fight 可能已被清掉（endMember）
 			continue
 		}
 		ft := m.fight
