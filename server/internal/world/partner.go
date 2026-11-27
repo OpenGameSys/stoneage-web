@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/battle"
+import (
+	"fmt"
+
+	"sa/server/internal/battle"
+)
 
 // 强力伴侣（额外新功能）：玩家可以召唤一个自己的复制体加入队伍——人物复制（原角色 70% 的能力值）与
 // 出战宠物的复制（也是 70%）。复制体没有连线，战斗里自动普通攻击（resolveTurn 注入指令），不用玩家管。
@@ -20,18 +24,21 @@ const partnerIDBase = 3_000_000
 // partnerRate 是复制体各数值的百分比。
 const partnerRate = 70
 
-// ClonePartner 收到客户端的召唤 / 收回请求：本体已有复制体就收回，没有就在旁边变出一个。
+// ClonePartner 收到客户端的召唤 / 收回请求：本体已有复制体就全部收回，没有就一次召唤到队伍满员——
+// 没有队伍就本体当队长，加上 4 个复制体；已经在别的队伍里就补满空位到 5 人。
 func (w *World) ClonePartner(charID int) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil {
 			return
 		}
-		for _, s := range w.partyClones(e) {
-			if s.partner == e { // 只收回自己的复制体（队友召唤的归队友管）
-				w.removePartner(s, e, "强力伴侣已收回。")
-				return
+		mine := w.myClones(e)
+		if len(mine) > 0 { // 开关：再点一次全部收回（队友召唤的归队友管）
+			for _, s := range mine {
+				w.removePartner(s, e, "")
 			}
+			w.sysMsg(e, "强力伴侣已收回。", colorYellow)
+			return
 		}
 		if e.fight != nil {
 			w.sysMsg(e, "战斗中无法召唤强力伴侣。", colorYellow)
@@ -41,8 +48,25 @@ func (w *World) ClonePartner(charID int) {
 			w.sysMsg(e, "没有出战的宠物，无法召唤强力伴侣。", colorYellow)
 			return
 		}
-		w.createPartner(e)
+		w.createPartner(e) // 没有队伍时顺便建队（本体当队长）
+		n := 1
+		for e.party.free() >= 0 { // 一直召唤到没有空位
+			w.createPartner(e)
+			n++
+		}
+		w.sysMsg(e, fmt.Sprintf("强力伴侣×%d 加入了队伍！", n), colorYellow)
 	})
+}
+
+// myClones 是 e 召唤的全部复制体。
+func (w *World) myClones(e *entity) []*entity {
+	var out []*entity
+	for _, s := range w.partyClones(e) {
+		if s.partner == e {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // partyClones 是 e 所在队伍里的复制体（复制体要么跟着本体入队，要么不出现）。
@@ -96,6 +120,7 @@ func (w *World) createPartner(src *entity) {
 	pb.Pets[0] = &p
 
 	// 形象照本体现在的样子（骑乘、变身、武器都已在 src.sprite 里定格）
+	w.partnerSeq++ // 递增：满队一次召 4 个，ID 撞了 addToFloor 会互相覆盖（地图上只剩最后一个）
 	clone := &entity{
 		id:      partnerIDBase + w.partnerSeq,
 		kind:    "player",
@@ -122,7 +147,7 @@ func (w *World) createPartner(src *entity) {
 	w.addToFloor(clone)
 	w.announce(clone)
 
-	// 入队：本体没有队伍就当队长；复制体从 1 号位开始挑空位
+	// 入队：本体没有队伍就当队长；复制体从第一个空位排进去（ClonePartner 会一直叫到满员）
 	if src.party == nil {
 		p := &party{}
 		p.slots[0] = src
@@ -149,12 +174,6 @@ func (w *World) createPartner(src *entity) {
 			}
 		}
 	}
-	for _, m := range pt.slots {
-		if m != nil && m != clone && m.client != nil {
-			w.sysMsg(m, clone.name+" 加入团队！", colorYellow)
-		}
-	}
-	w.sysMsg(src, "强力伴侣加入了队伍！", colorYellow)
 }
 
 // removePartner 把复制体从队伍与地图上拿掉。src 是本体（可能已下线，nil 时只清地图）。
