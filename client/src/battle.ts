@@ -20,7 +20,7 @@ import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
 import { FONT, SYS, boxColor, measure, wrapBytes, type Ui } from "./ui.ts";
-import { gem, GEM_POS } from "./gem.ts";
+import { gem, GEM_POS, AUTO_POS } from "./gem.ts";
 
 const CG = {
   BTN_ATTACK: 25100, BTN_JUJUTU: 25102, BTN_CAPTURE: 25104, BTN_HELP: 25106, BTN_GUARD: 25108,
@@ -208,6 +208,7 @@ export interface BattleHost {
   inventory(): S2CInventory;
   chat(text: string, color: string): void;
   auto(): boolean; // 是否开着自动战斗
+  toggleAuto(): void;       // 切换自动战斗（menus.toggleAuto，聊天提示开 / 关）
   aiSettings(): AiSettings; // 战斗设定（ai.ts）
   aiMemory(): AiMemory;     // 智能战斗学到的伤害（aismart.ts）
   myAtk(): number;          // 自己的攻击力（状态窗口的数字）
@@ -1220,6 +1221,9 @@ export class BattleScreen {
     if (!this.quick) {
       if (gem.frame(this.host.ui, GEM_POS[0], GEM_POS[1], this.host.autoEncount(), "gem-enc")) this.host.setAutoEncount(!this.host.autoEncount());
       if (this.host.ui.hovered("gem-enc")) this.host.ui.bottomLine = this.host.autoEncount() ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
+      // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
+      if (gem.autoFrame(this.host.ui, AUTO_POS[0], AUTO_POS[1], this.host.auto(), "gem-auto")) this.host.toggleAuto();
+      if (this.host.ui.hovered("gem-auto")) this.host.ui.bottomLine = this.host.auto() ? "自动战斗开着，点这里关闭。" : "自动战斗（ＡＩ模式）：点这里开启。";
     }
     if (idle && this.end) {
       if (!this.endIdleAt) this.endIdleAt = now;

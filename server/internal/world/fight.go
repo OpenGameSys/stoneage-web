@@ -127,6 +127,7 @@ func (w *World) startBattle(e *entity, a *data.EncountArea) {
 func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entity, onEnd func(result string, members []*entity)) {
 	b := battle.New(w.rnd)
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
+	b.BowDuckBonus = w.Rules.BowDuckBonus
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq}
 	// /flymode（rules.flyMode）只在野外遇怪的战斗生效：任务（onEnd）与 NPC（npc）开的战斗不带 FlyCheat

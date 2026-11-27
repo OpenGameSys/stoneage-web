@@ -47,6 +47,9 @@ type Rules struct {
 	// 碎石器）与被击飞时飞出画面的速度倍数，1 是原版（每帧 32 / 63 像素），0.5 是慢一倍。随 BattleStart 送给客户端。
 	MissileSpeed float64
 	FlySpeed     float64
+	// BowDuckBonus 是额外新功能（config.yaml 的 rules.bowDuckBonus）：攻方用弓（含投掷类？不含，只有弓 ItemBow）时
+	// 守方闪避率的加成（BATTLE_DuckCheck 的 per += 20，原版 20）。0 = 用弓不会更容易被闪开。
+	BowDuckBonus float64
 }
 
 // DefaultRules 是原版的规则，另外经验共享预设开着。
@@ -54,7 +57,7 @@ func DefaultRules() Rules {
 	return Rules{ExpRate: 1, ShareExp: true, DropRate: 1, EncounterRate: 1, TurnTime: TurnTime, LevelUpPoints: LevelUpPoints,
 		GroundItem: itemDeleteTime, GroundPet: petDeleteTime, GroundGold: goldDeleteTime, FamilyFee: fmFee,
 		NoEscapeFloors: []int{12345, 142, 40001, 40002, 40003, 40004, 40005, 40006, 40007, 40008, 40009, 40010, 8252, 8253, 8254, 8256},
-		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, FlyMode: false, FreeRideColor: false, MissileSpeed: 1, FlySpeed: 1}
+		WorldTrans:     5, WorldLevel: MaxLevel, WorldFame: 1, AllServTrans: 5, AllServLevel: MaxLevel, AllServFame: 1, BusStep: busLoopTime, WalkSpeed: 1, BattleSpeed: 1, EnemyGuardRate: 0.5, FlyMode: false, FreeRideColor: false, MissileSpeed: 1, FlySpeed: 1, BowDuckBonus: 20}
 }
 
 // scaleExp 乘上经验倍率（至少 1，打倒了就有经验）。

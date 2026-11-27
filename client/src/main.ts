@@ -12,7 +12,7 @@ import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
-import { gem, GEM_POS, PARTNER_POS } from "./gem.ts";
+import { gem, GEM_POS, AUTO_POS, PARTNER_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
@@ -426,6 +426,7 @@ const app: App = {
         inventory: () => inventory,
         chat,
         auto: () => settings.autoBattle || quick,
+        toggleAuto: () => menusOf()?.toggleAuto(),
         quick: () => quick,
     names: () => settings.names,
         autoEncount: () => back.autoEncount(),
@@ -968,6 +969,9 @@ class FieldScreen implements Screen {
     // 强力伴侣（额外新功能）：恶魔宝石上方，点一下召唤 / 收回自己的复制体（人物与出战宠物各 70% 能力值，自动参战）
     if (gem.partnerFrame(ui, PARTNER_POS[0], PARTNER_POS[1], "gem-partner")) app.net?.send({ t: "ClonePartner" });
     if (ui.hovered("gem-partner")) ui.bottomLine = "强力伴侣：点这里召唤 / 收回自己的复制体（人物与出战宠物 70% 能力值，战斗中自动攻击）。";
+    // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
+    if (gem.autoFrame(ui, AUTO_POS[0], AUTO_POS[1], settings.autoBattle, "gem-auto")) this.menus.toggleAuto();
+    if (ui.hovered("gem-auto")) ui.bottomLine = settings.autoBattle ? "自动战斗开着，点这里关闭。" : "自动战斗（ＡＩ模式）：点这里开启。";
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {

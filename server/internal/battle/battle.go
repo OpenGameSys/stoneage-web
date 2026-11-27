@@ -330,6 +330,8 @@ type Battle struct {
 	// GuardScale 是敌人选"防御"的权重倍率（rules.enemyGuardRate；0 当作 1 = 原版），NoEnemyGuard 为真时敌人完全不防御
 	GuardScale   float64
 	NoEnemyGuard bool
+	// BowDuckBonus 是攻方用弓时守方闪避率的加成（rules.bowDuckBonus；BATTLE_DuckCheck 的 per += 20，原版 20，0 = 不加）
+	BowDuckBonus float64
 	// PvP 是玩家对玩家（BATTLE_TYPE_P_vs_P）：逃跑一定成功、复活不能用在玩家身上、可以回复对方与对自己人附加状态、爆裂攻击生效
 	PvP bool
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以
@@ -1127,7 +1129,7 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	work := math.Max(0, (big-small)/kawashiPara)
 	per := math.Sqrt(work)*wari + luck + float64(mod)
 	if a.Weapon == data.ItemBow {
-		per += 20 // 弓箭容易被闪开
+		per += b.BowDuckBonus // 弓箭容易被闪开（rules.bowDuckBonus，原版 20，可配 0 关掉）
 	}
 	if a.status[StDrunk] > 0 {
 		per += b.rand(20, 30)
