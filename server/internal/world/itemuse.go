@@ -516,7 +516,7 @@ func (w *World) checkMetamo(e *entity) {
 	w.updateSprite(e)
 }
 
-// tickPlayers 每 5 秒（世界的时钟）：变身到期、原地遇敌；每 10 / 60 秒乌力化的时间；每分钟驱魔；每 300 秒智慧之果。
+// tickPlayers 每 5 秒（世界的时钟）：变身到期；每 10 / 60 秒乌力化的时间；每分钟驱魔；每 300 秒智慧之果。
 func (w *World) tickPlayers() {
 	w.ticks++
 	for _, e := range w.players {
@@ -538,8 +538,18 @@ func (w *World) tickPlayers() {
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
 		}
-		// CHAR_BattleStayLoop：原地遇敌（原版每 2.5 秒，这里跟世界的时钟每 5 秒）
-		if e.stay && e.fight == nil && w.game.Battle != nil {
+	}
+}
+
+// stayEncountTick 每 8 秒（stayEncountInterval）：CHAR_BattleStayLoop——开着原地遇敌（恶魔宝石 /
+// SetStayEncount）又站定不动的人触发一场战斗（原来跟世界的时钟每 5 秒，改成单独的节拍；
+// 节拍从战斗结束起算不够直观，就统一按 8 秒轮询，给结果窗口留时间）。
+func (w *World) stayEncountTick() {
+	if w.game.Battle == nil {
+		return
+	}
+	for _, e := range w.players {
+		if e.stay && e.fight == nil {
 			if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
 				w.startBattle(e, a)
 			}

@@ -17,7 +17,7 @@ import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
-import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
+import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CBattleStart, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
 const ASSETS = params.get("assets") ?? "/assets/";
@@ -392,8 +392,15 @@ const app: App = {
     c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });
     c.on("BattleJoin", (m) => battle?.join(m));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
-    c.on("BattleStart", (m) => {
-      if (!(screen instanceof FieldScreen) || !field) return;
+    // 原地遇敌（或上一场还没退场）时新一场的 BattleStart 会在上一场战斗画面还没切回地图时到达；
+    // 这时直接丢掉它，客户端就永远收不到那一场的 BattleEnd（人已在地图上，头顶 VS 残留，要等服务器
+    // 超时把人请出战斗才能遇敌）。先记下来，等 finish 把画面切回 FieldScreen 后立即开打。
+    let pendingBattleStart: S2CBattleStart | null = null;
+    const startBattle = (m: S2CBattleStart) => {
+      if (!(screen instanceof FieldScreen) || !field) {
+        pendingBattleStart = m;
+        return;
+      }
       const back = screen;
       field.target = null;
       // 快速战斗：留在地图画面、音乐不换，BattleScreen 只在背后跑（quickFrame）
@@ -436,6 +443,12 @@ const app: App = {
           if (!quick) app.go(back);
           if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
           else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
+          // 上一场退场时到达的新一场 BattleStart（原地遇敌太快）：现在回到了地图，立即开打
+          if (pendingBattleStart && screen instanceof FieldScreen) {
+            const m = pendingBattleStart;
+            pendingBattleStart = null;
+            startBattle(m);
+          }
         },
       }, m);
       const b = battle;
@@ -444,7 +457,8 @@ const app: App = {
         frame: (now) => { if (field) updatePalette(now, field.palette); b.frame(now); },
         leave: () => { if (battle === b) battle = null; },
       });
-    });
+    };
+    c.on("BattleStart", startBattle);
     c.on("BattleTurn", (m) => battle?.onTurn(m));
     c.on("BattleEnd", (m) => {
       const pvp = battle?.pvp ?? false;

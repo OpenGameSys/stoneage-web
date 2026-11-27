@@ -36,6 +36,9 @@ const (
 	SaveInterval = 30 * time.Second
 	// 多久按 SA 时间检查一次 TimeMan 的图（原版是周围有人动作时 NPC_TimeManWatch 检查；一个 SA 时约 5.3 秒）
 	timeManInterval = 5 * time.Second
+	// stayEncountInterval 是原地遇敌的节拍（CHAR_BattleStayLoop，原版 2.5 秒；这里 8 秒，
+	// 要给战斗结果窗口留够时间——太密的话结果窗口刚弹出来就被下一场战斗盖掉，看不到经验）
+	stayEncountInterval = 8 * time.Second
 	npcIDBase       = 1_000_000
 )
 
@@ -225,6 +228,8 @@ func (w *World) Run(ctx context.Context) {
 	defer save.Stop()
 	clock := time.NewTicker(timeManInterval)
 	defer clock.Stop()
+	stayTick := time.NewTicker(stayEncountInterval)
+	defer stayTick.Stop()
 	busStep := w.Rules.BusStep
 	if busStep <= 0 {
 		busStep = busLoopTime
@@ -259,6 +264,8 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.sweepGround)
 			w.safe(w.tickPlayers)
 			w.safe(w.tickWars)
+		case <-stayTick.C:
+			w.safe(w.stayEncountTick)
 		}
 	}
 }

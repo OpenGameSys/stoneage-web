@@ -108,7 +108,7 @@ func (w *World) Mind(charID, icon int) {
 func (e *entity) clearAction() { e.act = 0 }
 
 // SetStayEncount 是恶魔宝石（额外新功能）的原地遇敌开关：与 ITEM_useEncounter 同一个 stay 标记，
-// 开着时站定不动也每 5 秒触发战斗（CHAR_BattleStayLoop）；走一步（world.go 的 move）就自动取消。
+// 开着时站定不动也每 8 秒触发战斗（CHAR_BattleStayLoop）；走一步（world.go 的 move）就自动取消。
 func (w *World) SetStayEncount(charID int, on bool) {
 	w.Do(func() {
 		e := w.players[charID]
