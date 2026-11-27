@@ -1,0 +1,220 @@
+package world
+
+import "sa/server/internal/battle"
+
+// 强力伴侣（额外新功能）：玩家可以召唤一个自己的复制体加入队伍——人物复制（原角色 70% 的能力值）与
+// 出战宠物的复制（也是 70%）。复制体没有连线，战斗里自动普通攻击（resolveTurn 注入指令），不用玩家管。
+// 再点一次按钮（或本体下线 / 队伍解散）就把它收回去。
+//
+// 复制体的安全设计：
+//   - kind 照 "player" 画（队伍窗口显示真实数值、名字颜色正常），但 client 为 nil，所以所有 client.Send 都不会发生
+//     （各处已经按 m.client != nil / o.client != nil 过滤；直接对它 Send 的地方走 nopClient——这里干脆给 nil client，
+//     发送前都判了 nil）。
+//   - char.ID 为 0：saveProgress 的 UPDATE ... WHERE id = 0 影响 0 行，没有副作用。
+//   - inv 为 nil：stats() 与 battleCrush 已经按 e.inv == nil 处理。
+//   - 没有队伍跟随之外的世界行为：不进 players 表、不存档、不进家族、任务刷新按 client == nil 跳过。
+
+// partnerIDBase 编复制体的 id：原版 NPC 是 1_000_000 起、地上物 2_000_000 起，这里用 3_000_000 起免得撞上。
+const partnerIDBase = 3_000_000
+
+// partnerRate 是复制体各数值的百分比。
+const partnerRate = 70
+
+// ClonePartner 收到客户端的召唤 / 收回请求：本体已有复制体就收回，没有就在旁边变出一个。
+func (w *World) ClonePartner(charID int) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		for _, s := range w.partyClones(e) {
+			if s.partner == e { // 只收回自己的复制体（队友召唤的归队友管）
+				w.removePartner(s, e, "强力伴侣已收回。")
+				return
+			}
+		}
+		if e.fight != nil {
+			w.sysMsg(e, "战斗中无法召唤强力伴侣。", colorYellow)
+			return
+		}
+		if e.pets.Battle < 0 || e.pets.Pets[e.pets.Battle] == nil || e.pets.Pets[e.pets.Battle].HP <= 0 {
+			w.sysMsg(e, "没有出战的宠物，无法召唤强力伴侣。", colorYellow)
+			return
+		}
+		w.createPartner(e)
+	})
+}
+
+// partyClones 是 e 所在队伍里的复制体（复制体要么跟着本体入队，要么不出现）。
+func (w *World) partyClones(e *entity) []*entity {
+	if e.party == nil {
+		return nil
+	}
+	var out []*entity
+	for _, m := range e.party.slots {
+		if isClone(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// isClone 判断 e 是不是复制体。
+func isClone(e *entity) bool { return e != nil && e.partner != nil }
+
+// createPartner 造出复制体（人物 + 宠物，各 70%），放到玩家旁边的空格并加入队伍（没有队伍就自己当队长）。
+func (w *World) createPartner(src *entity) {
+	// 人物复制：能力值照原角色的 70%。char.ID 设 0：saveProgress 的 UPDATE 影响 0 行，没有副作用。
+	c := src.char
+	scale := func(v int) int { return v * partnerRate / 100 }
+	c.ID = 0
+	c.HP, c.MP = max(1, scale(c.HP)), scale(c.MP)
+	c.Vital, c.Str, c.Tgh, c.Dex = scale(c.Vital), scale(c.Str), scale(c.Tgh), scale(c.Dex)
+	c.Items = "" // 没有道具栏
+
+	// 宠物复制：出战宠物照 70%（道具带来的能力不算——复制体不带装备）
+	sp := src.pets.Pets[src.pets.Battle]
+	p := *sp
+	p.HP = max(1, scale(p.HP))
+	p.Vital, p.Str, p.Tgh, p.Dex = scale(p.Vital), scale(p.Str), scale(p.Tgh), scale(p.Dex)
+	p.FreeName = ""
+	p.Name = sp.displayName() + "的复制"
+	p.Items = nil
+	p.Away = false
+
+	pb := &petBag{Battle: 0, Ride: -1, Standby: -1}
+	pb.Pets[0] = &p
+
+	// 形象照本体现在的样子（骑乘、变身、武器都已在 src.sprite 里定格）
+	clone := &entity{
+		id:      partnerIDBase + w.partnerSeq,
+		kind:    "player",
+		name:    src.name + "的复制",
+		sprite:  src.sprite,
+		floor:   src.floor,
+		x:       src.x,
+		y:       src.y,
+		char:    c,
+		pets:    pb,
+		inv:     &inventory{}, // 空道具栏：battleCrush / statusOf / weapon 都直接切 e.inv[:]，nil 会 panic
+		partner: src,
+		visible: map[int]bool{},
+		client:  nopClient{},
+	}
+	// 找玩家旁边一个可走的空格；找不到就重叠在玩家身上（原版召唤物允许重叠）
+	for d := range MOVE {
+		nx, ny := src.x+MOVE[d][0], src.y+MOVE[d][1]
+		if w.tileFree(src.floor, nx, ny, "char") {
+			clone.x, clone.y = nx, ny
+			break
+		}
+	}
+	w.addToFloor(clone)
+	w.announce(clone)
+
+	// 入队：本体没有队伍就当队长；复制体从 1 号位开始挑空位
+	if src.party == nil {
+		p := &party{}
+		p.slots[0] = src
+		src.party = p
+		w.broadcastMark(src)
+	}
+	slot := src.party.free()
+	if slot < 0 { // 队伍满了不召唤
+		w.sysMsg(src, "队伍已满，无法召唤强力伴侣。", colorYellow)
+		w.removeFromFloor(clone)
+		return
+	}
+	pt := src.party
+	pt.slots[slot] = clone
+	clone.party = pt
+	w.broadcastMark(clone)
+	for _, m := range pt.slots { // 队伍窗口刷新：每个有画面的人拿到全部格子的资料（与 joinPartyMain 一致）
+		if m == nil || m.client == nil || isClone(m) {
+			continue
+		}
+		for i, x := range pt.slots {
+			if x != nil {
+				m.client.Send(w.partyMember(pt, i))
+			}
+		}
+	}
+	for _, m := range pt.slots {
+		if m != nil && m != clone && m.client != nil {
+			w.sysMsg(m, clone.name+" 加入团队！", colorYellow)
+		}
+	}
+	w.sysMsg(src, "强力伴侣加入了队伍！", colorYellow)
+}
+
+// removePartner 把复制体从队伍与地图上拿掉。src 是本体（可能已下线，nil 时只清地图）。
+func (w *World) removePartner(clone, src *entity, msg string) {
+	if clone.fight != nil { // 战斗中把它当作离场（Escaped），其余人继续
+		ft := clone.fight
+		ft.b.F[ft.slot].Escaped = true
+		if pf := ft.b.F[ft.slot+5]; pf != nil {
+			pf.Escaped = true
+		}
+		room := ft.room
+		room.removeMember(clone)
+		clone.fight = nil
+		if len(room.members) == 0 {
+			if room.timer != nil {
+				room.timer.Stop()
+			}
+			w.endWatchers(room)
+		} else {
+			w.tryResolve(room)
+		}
+	}
+	if clone.party != nil {
+		p := clone.party
+		slot := -1
+		for i, m := range p.slots {
+			if m == clone {
+				p.slots[i], slot = nil, i
+			}
+		}
+		clone.party = nil
+		if slot >= 0 { // 复制体那一格的清空状态广播给所有有画面的人（本体也收，提示不重复发）
+			empty := w.partyMember(p, slot)
+			for _, m := range p.slots {
+				if m == nil || m.client == nil {
+					continue
+				}
+				m.client.Send(empty)
+				if msg != "" && m != src {
+					w.sysMsg(m, msg, colorYellow)
+				}
+			}
+		}
+	}
+	w.removeFromFloor(clone)
+	if src != nil && src.client != nil && msg != "" {
+		w.sysMsg(src, msg, colorYellow)
+	}
+}
+
+// cleanupClones 是本体下线（world.leave 之前）或队长解散队伍时调用的：把它队伍里的复制体全部收回。
+func (w *World) cleanupClones(e *entity) {
+	for _, s := range w.partyClones(e) {
+		w.removePartner(s, nil, "")
+	}
+}
+
+// resolveClones 是 resolveTurn 开头调用的：给每个复制体注入这回合的指令（本体与宠物都普通攻击最近能打的敌人，
+// 即 pickTarget(-1) 的随机目标），这样 tryResolve 不会因为复制体没有指令而卡住。
+func (w *World) resolveClones(room *battleRoom) {
+	for _, m := range room.members {
+		if !isClone(m) {
+			continue
+		}
+		ft := m.fight
+		if ft.cmd == nil && ft.b.F[ft.slot].Alive() {
+			ft.cmd = &battle.Command{Kind: battle.Attack, Target: -1}
+		}
+		if ft.petCmd == nil && ft.pet >= 0 && ft.b.F[ft.slot+5] != nil && ft.b.F[ft.slot+5].Alive() {
+			ft.petCmd = &battle.Command{Kind: battle.Attack, Target: -1}
+		}
+	}
+}

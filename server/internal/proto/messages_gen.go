@@ -640,6 +640,11 @@ type Logout struct {
 
 func (*Logout) MsgType() string { return "Logout" }
 
+type ClonePartner struct {
+}
+
+func (*ClonePartner) MsgType() string { return "ClonePartner" }
+
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
 }
@@ -1285,6 +1290,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &GmDetailReq{}
 	case "Logout":
 		m = &Logout{}
+	case "ClonePartner":
+		m = &ClonePartner{}
 	default:
 		return nil, fmt.Errorf("未知消息类型 %q", head.T)
 	}

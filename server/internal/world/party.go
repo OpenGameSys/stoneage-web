@@ -271,6 +271,11 @@ func (w *World) leaveParty(e *entity, msg bool) {
 			if m == nil {
 				continue
 			}
+			if isClone(m) { // 强力伴侣：队伍解散时复制体一起收回
+				p.slots[i] = nil
+				w.removePartner(m, nil, "")
+				continue
+			}
 			p.slots[i], m.party = nil, nil
 			if msg {
 				w.sysMsg(m, "团队已解散！", colorYellow)
@@ -285,6 +290,12 @@ func (w *World) leaveParty(e *entity, msg bool) {
 		if m == e {
 			slot = i
 		}
+	}
+	// 复制体不主动离队（它没有画面发不出这个请求），但防一下：照普通队员处理会让它挂在队伍里
+	if isClone(e) {
+		p.slots[slot], e.party = nil, nil
+		w.removeFromFloor(e)
+		return
 	}
 	p.slots[slot], e.party = nil, nil
 	if msg {

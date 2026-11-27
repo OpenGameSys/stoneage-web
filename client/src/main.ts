@@ -12,7 +12,7 @@ import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
-import { gem, GEM_POS } from "./gem.ts";
+import { gem, GEM_POS, PARTNER_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
@@ -602,6 +602,7 @@ class FieldScreen implements Screen {
     uiSe,
     autoEncount: () => this.autoEncount(),
     setAutoEncount: (on) => this.setAutoEncount(on),
+    clonePartner: () => app.net?.send({ t: "ClonePartner" }),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
@@ -854,6 +855,9 @@ class FieldScreen implements Screen {
     // 右下角的恶魔宝石（额外新功能）：灰色 = 自动遇敌关、亮起 = 开，点一下切换
     if (gem.frame(ui, GEM_POS[0], GEM_POS[1], this.enc, "gem-enc") && !battle) this.setAutoEncount(!this.enc);
     if (ui.hovered("gem-enc")) ui.bottomLine = this.enc ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
+    // 强力伴侣（额外新功能）：恶魔宝石上方，点一下召唤 / 收回自己的复制体（人物与出战宠物各 70% 能力值，自动参战）
+    if (gem.partnerFrame(ui, PARTNER_POS[0], PARTNER_POS[1], "gem-partner")) app.net?.send({ t: "ClonePartner" });
+    if (ui.hovered("gem-partner")) ui.bottomLine = "强力伴侣：点这里召唤 / 收回自己的复制体（人物与出战宠物 70% 能力值，战斗中自动攻击）。";
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {

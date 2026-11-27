@@ -329,7 +329,7 @@ const BattleTimeLimit = 60 * time.Minute
 func (w *World) battleTimeout(room *battleRoom) {
 	for _, m := range append([]*entity(nil), room.members...) {
 		ft := m.fight
-		if ft == nil || ft.cmd != nil {
+		if ft == nil || ft.cmd != nil || isClone(m) { // 复制体的指令是注入的，不会被超时请出
 			continue
 		}
 		w.sysMsg(m, "时间到，结束战斗。", colorYellow)
@@ -459,8 +459,12 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 }
 
 // tryResolve：这场战斗里每个玩家还在场上的人与宠物都下了指令就结算（BATTLE_ActionSelectCheck）。
+// 复制体不算：它的指令由 resolveTurn 开头注入。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
+		if isClone(m) {
+			continue
+		}
 		ft := m.fight
 		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
 			return
@@ -473,6 +477,7 @@ func (w *World) tryResolve(room *battleRoom) {
 }
 
 func (w *World) resolveTurn(room *battleRoom) {
+	w.resolveClones(room) // 复制体自动攻击：没有指令的补一个普通攻击（随机目标）
 	cmds := map[int]battle.Command{}
 	for _, m := range room.members {
 		ft := m.fight

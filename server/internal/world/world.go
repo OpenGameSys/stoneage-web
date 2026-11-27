@@ -103,6 +103,7 @@ type entity struct {
 	ground    *ground            // 地上的道具 / 石币 / 宠物才有（ground.go）
 	addExp    addExp             // 智慧之果（itemuse.go）
 	metamo    *metamoState       // 变身中（itemuse.go）
+	partner   *entity            // 强力伴侣的复制体记号：指向本体（本体这个字段为 nil）
 	level     int                // 地上的宠物的等级（滑鼠停着时显示）
 }
 
@@ -129,6 +130,7 @@ type World struct {
 	rnd        *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
+	partnerSeq       int // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
 	partyWarping     bool // 正在把队员跟着队长传送
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
@@ -436,6 +438,7 @@ func (w *World) Leave(charID int, cl Client) {
 }
 
 func (w *World) leave(e *entity) {
+	w.cleanupClones(e) // 强力伴侣：本体下线，复制体一起收回
 	w.abandonBattle(e)
 	w.cancelTrade(e)
 	w.vendorClear(e)
