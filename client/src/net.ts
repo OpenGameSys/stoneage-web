@@ -67,11 +67,21 @@ export class Connection {
     this.handlers.set(t, [...(this.handlers.get(t) ?? []), h]);
   }
 
+  /** WS 已经关闭 / 正在关闭（连接被拒绝、网络断开）：等 Hello 的调用不用再等满超时 */
+  get failed(): boolean {
+    return this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED;
+  }
+
   once<T extends S2CType>(t: T, timeoutMs = 8000): Promise<Of<T>> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`等待 ${t} 超时`)), timeoutMs);
+      // 连接半路挂了（对端拒绝、网络断开）就不用等满超时，立刻报错，重连循环马上试下一轮
+      const poll = setInterval(() => {
+        if (this.failed) { clearInterval(poll); clearTimeout(timer); reject(new Error(`连接已断开，等不到 ${t}`)); }
+      }, 200);
       const h = (m: Of<T>) => {
         clearTimeout(timer);
+        clearInterval(poll);
         this.handlers.set(t, (this.handlers.get(t) ?? []).filter((x) => x !== h));
         resolve(m);
       };
