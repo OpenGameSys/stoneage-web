@@ -38,9 +38,13 @@ export interface App {
   confirm(text: string, then: (yes: boolean) => void): void; // 原版 commonYesNoWindow
   groups: ServerGroup[];
   lineName: string;
+  lineId: number;                                     // 已选线路的 id（自动重连重放 SelectLine 用，没选过是 -1）
   chars: CharSummary[];
   maxChars: number;
   enterGame(charId: number): void;
+  // 自动重连状态（main.ts 维护，登录画面读它决定要不要显示提示 / 禁止自动登录）
+  reconnecting?: boolean;
+  reconnectAbort?: boolean;
 }
 
 export interface Screen {
@@ -75,8 +79,11 @@ export class LoginScreen implements Screen {
       // 记住密码（额外新功能）：本机存 MD5，登录成功直接用；改了密码的 MD5 会在服务端比对失败
       this.passMd5 = localStorage.getItem("sa-pass") ?? "";
     } catch {}
-    // 上次的账号带着密码就不用再输：回车直接进
-    setTimeout(() => (this.id.value && this.passMd5 ? this.submit("Login", true) : this.id.value ? this.pass : this.id).focus(), 0);
+    // 上次的账号带着密码就不用再输：回车直接进（自动重连进行中不自动登录，重连循环自己会走完整序列）
+    setTimeout(() => {
+      if (this.app.reconnecting ?? false) { this.pass.focus(); return; }
+      (this.id.value && this.passMd5 ? this.submit("Login", true) : this.id.value ? this.pass : this.id).focus();
+    }, 0);
   }
 
   leave() { this.id.remove(); this.pass.remove(); this.closeDialog(); }
@@ -85,6 +92,12 @@ export class LoginScreen implements Screen {
     const ui = this.app.ui;
     ui.image(CG.ID_PASS, 400, 300);
     if (this.dialog) { this.dialogFrame(); return; }
+    // 自动重连进行中：左下角提示状态，点 OK 立刻打断重连改用手动登录
+    if (this.app.reconnecting ?? false) {
+      ui.bottomLine = "正在自动重连……点\"OK\"立即手动登录。";
+      if (ui.clicked("ok")) this.app.reconnectAbort = true;
+      if (ui.clicked("quit")) { this.app.reconnectAbort = true; this.id.value = ""; this.pass.value = ""; this.passMd5 = ""; this.id.focus(); }
+    }
     // 输入框所在的木框，点击时把焦点给对应输入框
     if (ui.hitBox(452, 150, 552, 172, "id", false) && ui.clicked("id")) this.id.focus();
     if (ui.hitBox(452, 190, 552, 212, "pass", false) && ui.clicked("pass")) this.pass.focus();
@@ -275,6 +288,7 @@ export class LineScreen implements Screen {
     net.send({ t: "SelectLine", id: line.id });
     const sel = await net.once("LineSelected");
     this.app.lineName = sel.name;
+    this.app.lineId = line.id;
     net.send({ t: "CharList" });
     await net.once("CharListResult");
     this.busy = false;

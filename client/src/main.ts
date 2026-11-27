@@ -242,9 +242,76 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------- 自动重连 ----------------
+// 断线（看门狗、服务器重启、网络抖动）后不用回到登录画面重新点：每 2 秒重放一次
+// 登录 → 选线路 → 进角色的完整序列，90 秒还没成功就放弃，回到登录画面让人手动登。
+// 顶号防护：刚进游戏 15 秒内就断线（重连上去马上又被踢，与正在登录的另一端互踢循环）就停止重连。
+let lastEnterAt = 0; // 最近一次成功进入游戏的时间（顶号防护用）
+let lastCharId = 0;  // 最近进入的角色（自动重连直接进它，不用再猜）
+
+function savedPassMd5(): string {
+  try { return localStorage.getItem("sa-pass") ?? ""; } catch { return ""; }
+}
+
+function autoReconnect(reason: string): boolean {
+  const account = ((): string => { try { return localStorage.getItem("sa-account") ?? ""; } catch { return ""; } })();
+  const passMd5 = savedPassMd5();
+  // 没记住密码、从没进过游戏（连角色都没选过）、刚进游戏就被踢（顶号）、或已经在重连：都回登录画面走老路
+  if (!account || !passMd5 || app.lineId < 0 || lastEnterAt === 0 || app.reconnecting ||
+      Date.now() - lastEnterAt < 15000) {
+    return false;
+  }
+  app.reconnectAbort = false; // 上一轮的手动打断不延续到这一轮
+  const charId = field?.self?.id ?? lastCharId; // field 已清空，退回上次进的角色
+  app.reconnecting = true;
+  app.go(new LoginScreen(app));
+  (async () => {
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline && !app.reconnectAbort) {
+      try {
+        app.disconnect(); // 上一轮没关干净的连接（connect 失败时 new Connection 已是新的，这里只是兜底）
+        const net = await app.connect();
+        net.send({ t: "Login", account, password: passMd5 });
+        const r = await net.once("AuthResult");
+        if (!r.ok) throw new Error(r.message || "登录失败");
+        const list = await net.once("ServerList");
+        app.groups = list.groups;
+        const line = app.groups.flatMap((g) => g.lines).find((l) => l.id === app.lineId) ?? app.groups[0]?.lines[0];
+        if (!line) throw new Error("找不到线路");
+        net.send({ t: "SelectLine", id: line.id });
+        const sel = await net.once("LineSelected");
+        app.lineName = sel.name;
+        app.lineId = line.id;
+        net.send({ t: "CharList" });
+        const cl = await net.once("CharListResult");
+        app.chars = cl.chars;
+        app.maxChars = cl.maxChars;
+        const target = cl.chars.find((x) => x.id === charId) ?? cl.chars[0];
+        if (!target) throw new Error("角色不存在");
+        lastEnterAt = Date.now();
+        app.enterGame(target.id); // 发 CharEnter；上线与否由 Self / EnterFloor 正常流程接手
+        await net.once("Self", 10000); // 没等到 Self = 没进世界，算这轮失败
+        app.reconnecting = false;
+        return; // 成功：画面已由 enterGame 切到地图
+      } catch (e) {
+        // 这轮失败（连接拒绝、登录拒绝、超时）：2 秒后再试
+        app.disconnect();
+        await new Promise((res) => setTimeout(res, 2000));
+      }
+    }
+    // 90 秒没成功（或被手动登录打断）：回到登录画面
+    app.reconnecting = false;
+    if (!app.reconnectAbort) {
+      app.go(new LoginScreen(app));
+      app.message("自动重连没有成功，请重新登录。");
+    }
+  })();
+  return true;
+}
+
 const app: App = {
   ui, canvas, net: null,
-  groups: [] as ServerGroup[], lineName: "", chars: [] as CharSummary[], maxChars: 2,
+  groups: [] as ServerGroup[], lineName: "", lineId: -1, chars: [] as CharSummary[], maxChars: 2,
   async connect() {
     if (app.net) return app.net;
     const c = new Connection(WS_URL);
@@ -254,6 +321,7 @@ const app: App = {
       app.net = null;
       field = null;
       battle = null;
+      if (autoReconnect(reason)) return;
       app.go(new LoginScreen(app));
       app.message(`与服务器的连接中断：${reason}`);
       reloadIfStale();
@@ -423,6 +491,8 @@ const app: App = {
   confirm(text, then) { modal = { kind: "yesno", text, then }; },
   enterGame(id) {
     if (!app.net) return;
+    lastEnterAt = Date.now(); // 自动重连的顶号防护：刚进游戏就断线不再自动重连（重连上去会被对端顶掉，互踢循环）
+    lastCharId = id;
     field = new Field(assets, app.net);
     field.hideOthers = settings.hideOthers;
     field.showNames = settings.names;
