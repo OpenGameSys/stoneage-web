@@ -263,6 +263,15 @@ export class PetWindow {
     if (ui.image(CG.RETURN_BTN, x + 100 + 70, y, "pet-return") && ui.clicked("pet-return")) { this.page = 0; this.closeRename(); }
     if (ui.button(CG.PREV_BTN, x + 16 + 16 + 8, y, "pet-prev", CG.PREV_BTN + 1)) { this.closeRename(); this.step(-1); }
     if (ui.button(CG.NEXT_BTN, x + 50 + 16 + 18, y, "pet-next", CG.NEXT_BTN + 1)) { this.closeRename(); this.step(1); }
+    // 丢出钮（额外新功能，给没有右键的触屏用）：原版只能右键点一览页的名字，详细资料页放一个"丢出"。
+    // 就用黄字（原版悬停时会加闪烁框），放在宠物图的右上角；照样弹确认框
+    //（_DROPPETWND"确定要丢出你的宠物吗？"）；骑着的、邮件飞出去的不能丢
+    if (p.state !== "ride" && p.state !== "mail" && p.slot !== this.host.mailPet()) {
+      if (ui.text(wx + 228, wy + 40, "丢出", FONT.YELLOW, "pet-drop")) {
+        this.closeRename();
+        this.host.drop(p.slot);
+      } else if (ui.hovered("pet-drop")) ui.bottomLine = "丢出这只宠物（放在地上，30 秒内可以捡回）。";
+    } else if (ui.hovered("pet-drop")) ui.bottomLine = "丢出这只宠物（放在地上，30 秒内可以捡回）。";
     if (this.renameBox) this.renameWindow(rects);
   }
 

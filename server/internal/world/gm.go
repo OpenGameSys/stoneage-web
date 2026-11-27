@@ -68,6 +68,7 @@ var gmMenu = []proto.GmItem{
 	{Group: "物品", Cmd: "/bank", Name: "家族银行存款", Args: []string{"金额"}, Kinds: []string{""}, Defaults: []string{"100000"}, Hint: "家族银行的个人帐户"},
 	{Group: "物品", Cmd: "/clearbag", Name: "清空道具栏", Args: []string{"确认"}, Kinds: []string{"opt:确定"}, Defaults: []string{"确定"}, Hint: "丢掉道具栏里的全部道具（装备着的不动）"},
 	{Group: "宠物", Cmd: "/pet", Name: "给宠物", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", "1"}, Hint: "照捕获的方式给；点\"选择\"从全部敌人里挑"},
+	{Group: "宠物", Cmd: "/givepet", Name: "送宠物给人", Args: []string{"角色", "敌人", "等级"}, Kinds: []string{"player", "enemy", ""}, Defaults: []string{"", "", "1"}, Hint: "给这条线路上的别的玩家（照 /pet 的方式给）"},
 	{Group: "宠物", Cmd: "/petlv", Name: "宠物等级", Args: []string{"宠物", "等级"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "30"}, Hint: "照升级的方式长上去（只能往上）"},
 	{Group: "宠物", Cmd: "/petai", Name: "宠物忠诚", Args: []string{"宠物", "变动值"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "10000"}, Hint: "忠诚度变动值，10000 = +100"},
 	{Group: "宠物", Cmd: "/petskill", Name: "教宠物技能", Args: []string{"宠物", "技能栏", "技能"}, Kinds: []string{"pet", "opt:1|2|3|4|5|6|7", "skill"},
@@ -607,6 +608,33 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		} else {
 			w.petsChanged(e)
 			reply("得到 %s（%d 级，第 %d 格）", p.Name, p.Level, slot+1)
+		}
+	case "/givepet": // /givepet 角色 敌人编号 [等级]：照 /pet 的方式给在线玩家一只宠物（测试用）
+		id := num(2, 0, math.MaxInt32)
+		lv := 0
+		if len(f) > 3 {
+			lv = num(3, 1, MaxLevel)
+		}
+		t := player(1)
+		if bad || t == nil {
+			return true
+		}
+		en := w.game.Battle.Enemies[id]
+		if en == nil {
+			reply("没有编号 %d 的敌人", id)
+			return true
+		}
+		if lv <= 0 {
+			lv = en.LvMin
+		}
+		s := battle.EnemySpec{Enemy: en, Temp: w.game.Battle.Temps[en.TempNo], Level: lv}
+		p := petFromFighter(battle.NewEnemy(s, battle.EnemySlot(0), w.game.Battle.Skills, w.rnd), t.char.ID)
+		if slot := w.addPet(t, p); slot < 0 {
+			reply("%s 的宠物栏满了", t.name)
+		} else {
+			w.petsChanged(t)
+			gmReply(t, "GM 送你一只宠物")
+			reply("给了 %s 一只 %s（%d 级，第 %d 格）", t.name, p.Name, p.Level, slot+1)
 		}
 	case "/petlv": // /petlv 格位 等级：照升级的方式长到那一级
 		slot, lv := num(1, 0, PetSlots-1), num(2, 1, MaxLevel)

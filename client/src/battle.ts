@@ -1687,10 +1687,10 @@ export class BattleScreen {
     if (kind === "escape") { this.sendPet(-1, -1); return; }
     if (this.host.auto()) { this.sendPet(...this.aiPet); return; }
     this.petMenuAt = this.vnow;
-    const s = pet.info.skills.find((x) => x.slot === this.petSkill);
-    this.petSelecting = !!s && s.field !== FIELD_MAP;
-    if (!this.petSelecting) this.petSkill = -1;
-    this.petWnd = !this.petSelecting;
+    // 技能窗口与选目标都不默认进入（额外新功能）：上回合选过的技能不再自动选目标，全部从"技能"钮开始
+    this.petSkill = -1;
+    this.petSelecting = false;
+    this.petWnd = false;
   }
 
   private sendPet(skill: number, target: number) {

@@ -32,7 +32,8 @@ type Ride struct {
 	ManorKind    []int    // Pointpetlist 的守护精灵（0 光明 1 黑暗）
 	ManorRideNo  [][]int  // PointRideNoList[人物编号-1][i]
 	// FreeColor 是 GM 的自由骑乘开关（rules.freeRideColor，世界层在加载完资料后写到这一格）：
-	// 开着时 Sprite() 不看人物发色——任何人物都能骑四色老虎（CommonPetList）与固定配对宠（CommonPetList1），骑乘形象按人物编号查表。
+	// 开着时 Sprite() 不看人物发色——任何人物都能骑四色老虎（CommonPetList），骑乘形象按人物编号查表。
+	// 固定配对宠（CommonPetList1，雷龙等）不受它影响，人物原形象对不上照样骑不了。
 	FreeColor bool
 }
 
@@ -230,13 +231,9 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		return 101179
 	}
 	id := playerNo(base)
-	// FreeColor 开着时是全服自由骑乘：人物形象不在 1..13（变身形象、特殊形象）也不至于骑不了——
-	// 行号取不到就按第 1 个人物算；证书骑宠（NewRideNo）还是要行号，id<1 且没开 FreeColor 才直接回 0
-	if id < 1 && !r.FreeColor {
-		return 0
-	}
+	// 行号取不到（变身形象、特殊形象）就骑不了：证书骑宠与四色老虎都要按人物编号查表
 	if id < 1 {
-		id = 1
+		return 0
 	}
 	row := func(t [][]int, i int) int { // Lua 表越界时是 nil，当作骑不了
 		if id-1 < len(t) && i < len(t[id-1]) {
@@ -260,8 +257,9 @@ func (r *Ride) Sprite(base, cur, pet int, licence uint32) int {
 		}
 	}
 	for _, c := range r.Common1 {
-		// 雷龙等固定配对：原版要人物原形象完全对上；FreeColor 开着时不看配对，骑乘形象取第一组（查表时超出的人物编号取不到，就用同一宠物第一组的）
-		if len(c) >= 3 && (c[1] == base || r.FreeColor) && c[2] == pet {
+		// 雷龙等固定配对：人物原形象完全对上才行（原版规则）。FreeColor 只放开四色老虎的发色，
+		// 不放开这里的固定配对——跨人物（人物原形象对不上）照样骑不了
+		if len(c) >= 3 && c[1] == base && c[2] == pet {
 			return c[0]
 		}
 	}
