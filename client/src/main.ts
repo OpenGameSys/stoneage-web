@@ -602,7 +602,6 @@ class FieldScreen implements Screen {
     uiSe,
     autoEncount: () => this.autoEncount(),
     setAutoEncount: (on) => this.setAutoEncount(on),
-    clonePartner: () => app.net?.send({ t: "ClonePartner" }),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),

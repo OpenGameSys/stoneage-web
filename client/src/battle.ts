@@ -20,7 +20,7 @@ import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
 import { FONT, SYS, boxColor, measure, wrapBytes, type Ui } from "./ui.ts";
-import { gem, GEM_POS, PARTNER_POS } from "./gem.ts";
+import { gem, GEM_POS } from "./gem.ts";
 
 const CG = {
   BTN_ATTACK: 25100, BTN_JUJUTU: 25102, BTN_CAPTURE: 25104, BTN_HELP: 25106, BTN_GUARD: 25108,
@@ -217,7 +217,6 @@ export interface BattleHost {
   names(): boolean;         // F11：头顶名字（BattleNameDisp）
   autoEncount(): boolean;   // 自动遇敌开着没有（右下角恶魔宝石的亮 / 灰）
   setAutoEncount(on: boolean): void;
-  clonePartner(): void;     // 强力伴侣：召唤 / 收回复制体（lssproto 克隆伴侣）
 }
 
 export class BattleScreen {
@@ -1221,8 +1220,6 @@ export class BattleScreen {
     if (!this.quick) {
       if (gem.frame(this.host.ui, GEM_POS[0], GEM_POS[1], this.host.autoEncount(), "gem-enc")) this.host.setAutoEncount(!this.host.autoEncount());
       if (this.host.ui.hovered("gem-enc")) this.host.ui.bottomLine = this.host.autoEncount() ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
-      if (gem.partnerFrame(this.host.ui, PARTNER_POS[0], PARTNER_POS[1], "gem-partner")) this.host.clonePartner();
-      if (this.host.ui.hovered("gem-partner")) this.host.ui.bottomLine = "强力伴侣：点这里召唤 / 收回自己的复制体（人物与出战宠物 70% 能力值，战斗中自动攻击）。";
     }
     if (idle && this.end) {
       if (!this.endIdleAt) this.endIdleAt = now;

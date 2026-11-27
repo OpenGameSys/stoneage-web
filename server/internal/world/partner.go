@@ -70,16 +70,26 @@ func (w *World) createPartner(src *entity) {
 	c.ID = 0
 	c.HP, c.MP = max(1, scale(c.HP)), scale(c.MP)
 	c.Vital, c.Str, c.Tgh, c.Dex = scale(c.Vital), scale(c.Str), scale(c.Tgh), scale(c.Dex)
-	c.Items = "" // 没有道具栏
+	// 装备照本体深拷贝一份（武器 / 防具的数值都生效）：stats() 与 playerFighter 里的 w.weapon(e.inv)
+	// 按装备算攻击范围，复制体就与本体用一样的武器攻击。装备的耐久磨损（battleCrush → wearItem）只动这份拷贝。
+	c.Items = src.char.Items
 
-	// 宠物复制：出战宠物照 70%（道具带来的能力不算——复制体不带装备）
+	// 宠物复制：出战宠物照 70%（宠物身上的道具也深拷贝，petDerive 照算）
 	sp := src.pets.Pets[src.pets.Battle]
 	p := *sp
 	p.HP = max(1, scale(p.HP))
 	p.Vital, p.Str, p.Tgh, p.Dex = scale(p.Vital), scale(p.Str), scale(p.Tgh), scale(p.Dex)
 	p.FreeName = ""
 	p.Name = sp.displayName() + "的复制"
-	p.Items = nil
+	if sp.Items != nil {
+		p.Items = make([]*Item, len(sp.Items))
+		for i, it := range sp.Items {
+			if it != nil {
+				x := *it
+				p.Items[i] = &x
+			}
+		}
+	}
 	p.Away = false
 
 	pb := &petBag{Battle: 0, Ride: -1, Standby: -1}
@@ -96,7 +106,7 @@ func (w *World) createPartner(src *entity) {
 		y:       src.y,
 		char:    c,
 		pets:    pb,
-		inv:     &inventory{}, // 空道具栏：battleCrush / statusOf / weapon 都直接切 e.inv[:]，nil 会 panic
+		inv:     parseInventory(c.Items), // 照本体的装备深拷一份（Item 逐个复制）；battleCrush / statusOf / weapon 都切 e.inv[:]
 		partner: src,
 		visible: map[int]bool{},
 		client:  nopClient{},
