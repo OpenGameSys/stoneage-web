@@ -68,6 +68,8 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.redSocks(e, slot, def)
 	case "ITEM_useMaxRedSocksNew":
 		w.redSocksNew(e, slot, def)
+	case "ITEM_NewbieRideGift":
+		w.newbieRideGift(e, slot)
 	case "ITEM_useRenameItem":
 		w.renameList(e, slot, 0) // 先不用掉，改名成功才扣次数
 	case "ITEM_WaterWordStatus":
@@ -232,3 +234,53 @@ func (w *World) giveGift(e *entity, id int) {
 	}
 	w.itemsChanged(e)
 }
+
+// rideGiftPets 是新手骑宠礼包送的两种骑宠的敌人编号（都是骑宠名单里的原形象，Lv1-3）：前 4 个是
+// 四色老虎（CommonPetList：红格鲁西斯、绿贝鲁卡、金金格萨贝鲁、黄贝鲁伊卡——rules.freeRideColor 开着谁都能骑），
+// 后 5 个是雷龙系（CommonPetList1 固定配对：布洛多斯、布林帖斯、布拉奇多斯、斯天多斯、邦恩多斯——按人物原形象配对）。
+var rideGiftPets = []int{309, 307, 310, 308, 330, 331, 332, 333, 483}
+
+// newbieRideGift 是 ITEM_NewbieRideGift（额外新功能）：老虎与雷龙各挑一只当前角色骑得了的送出
+// （mountSprite 试骑乘形象，非 0 就是能骑）。宠物栏不够两个空位时不用掉。
+func (w *World) newbieRideGift(e *entity, slot int) {
+	free := 0
+	for _, p := range e.pets.Pets {
+		if p == nil {
+			free++
+		}
+	}
+	if free < 2 {
+		w.sysMsg(e, "宠物栏的空位不够两个！！", colorYellow)
+		return
+	}
+	var pets []*Pet
+	for i, id := range rideGiftPets {
+		kind := 0 // 0 老虎、1 雷龙：两类各最多挑一只
+		if i >= 4 {
+			kind = 1
+		}
+		if len(pets) > kind { // 这一类已经挑到了
+			continue
+		}
+		en := w.game.Battle.Enemies[id]
+		if en == nil {
+			continue
+		}
+		pet := w.petFromEnemy(en)
+		if w.mountSprite(e, pet.Sprite) == 0 {
+			continue // 这个角色骑不了这只（老虎按发色、雷龙按人物原形象配对）
+		}
+		pets = append(pets, pet)
+	}
+	if len(pets) < 2 {
+		w.sysMsg(e, "找不到你能骑的老虎或雷。", colorYellow)
+		return
+	}
+	w.addPet(e, pets[0])
+	w.addPet(e, pets[1])
+	w.sysMsg(e, fmt.Sprintf("拿到%s和%s，可以骑上它们了！", pets[0].Name, pets[1].Name), colorYellow)
+	w.useUp(e, slot)
+	w.petsChanged(e)
+	w.itemsChanged(e)
+}
+

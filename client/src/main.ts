@@ -17,6 +17,7 @@ import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
+import { AutoTask } from "./autotask.ts";
 import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CBattleStart, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
@@ -340,7 +341,8 @@ const app: App = {
     c.on("GmMenu", (m) => { gmItems = m.items; if (screen instanceof FieldScreen) screen.setGmMenu(m.items); });
     c.on("AccountInfo", (m) => { if (screen instanceof FieldScreen) screen.menus.setAccountInfo(m); });
     c.on("AccountResult", (m) => { chat(m.message, m.ok ? FONT.GREEN : FONT.RED); if (screen instanceof FieldScreen) screen.menus.accountResult(m.ok); });
-    c.on("QuestLog", (m) => { questLog = m.quests ?? []; questAvail = m.available ?? []; if (screen instanceof FieldScreen) screen.setQuests(questLog); });
+    c.on("QuestLog", (m) => { questLog = m.quests ?? []; questAvail = m.available ?? []; questNpcs = m.npcs ?? []; if (screen instanceof FieldScreen) screen.setQuests(questLog); });
+    c.on("WarpRoute", (m) => autoTask.setRoute(m.ok, m.steps ?? []));
     c.on("GmList", (m) => { if (screen instanceof FieldScreen) screen.gmList(m.kind, m.entries); });
     c.on("GmDetail", (m) => { if (screen instanceof FieldScreen) screen.gmDetail(m); });
 
@@ -403,6 +405,7 @@ const app: App = {
       }
       const back = screen;
       field.target = null;
+      back.autoTaskPause?.(); // 自动任务：战斗开始记下在找谁，打完接着走（不然寻路被打断后就站住不动了）
       // 快速战斗：留在地图画面、音乐不换，BattleScreen 只在背后跑（quickFrame）
       const quick = settings.quickBattle && !m.watch && !m.pvp; // 观战一定看画面；玩家决斗（PK）也一定看画面，不走快速战斗
       // 遇敌：SE 215，地图音乐马上停（不淡出），记下来打完再从头播；环境音停掉
@@ -538,6 +541,25 @@ let familyStatus: S2CFamilyStatus | null = null; // F 状态（家族、职位�
 let gmItems: GmItem[] = []; // GM 指令选单（不是 GM 时是空的）
 let questLog: QuestEntry[] = []; // 任务日志（QuestLog，上线与旗标变动时服务端送）
 let questAvail: QuestEntry[] = []; // 可以接的任务（QuestLog.available）
+let questNpcs: { name: string; floor: number }[] = []; // 任务 NPC 名字 → 楼层号（QuestLog.npcs，自动任务导航用）
+// 自动任务（autotask.ts）：FieldScreen 建立时把 field 接上
+const autoTaskHost: import("./autotask.ts").AutoTaskHost = {
+  field: null,
+  chat: (t, c) => chat(t, c),
+  send: (m) => app.net?.send(m as never),
+  modal: () => modal?.kind === "npc" ? modal.win : null,
+  battle: () => battle !== null,
+  quests: () => questLog,
+  available: () => questAvail,
+  questNpcs: () => questNpcs,
+  questsOpen: () => (screen instanceof FieldScreen ? screen.menus.quests.open : false),
+  autoOn: () => autoTask.on,
+  autoQuestId: () => autoTask.questId,
+  autoToggle: (q) => autoTask.toggle(q),
+};
+const autoTask = new AutoTask(autoTaskHost);
+// 战斗开始时由 startBattle 调：自动任务记下正在找的目标，打完接着走
+(autoTaskHost as Record<string, unknown>).pauseForBattle = () => autoTask.pauseForBattle();
 // 智能战斗学到的伤害：每个角色一份（换角色时换）
 let aiMem: AiMemory | null = null;
 function aiMemory(name: string): AiMemory {
@@ -690,6 +712,10 @@ class FieldScreen implements Screen {
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
     questReq: () => app.net?.send({ t: "QuestReq" }),
+    questTake: (id) => app.net?.send({ t: "QuestTake", id }),
+    autoOn: () => autoTask.on,
+    autoQuestId: () => autoTask.questId,
+    autoToggle: (q) => autoTask.toggle(q),
     place: () => [field?.floor ?? -1, field?.self?.x ?? 0, field?.self?.y ?? 0],
   });
   private seenSavedAt = 0;
@@ -773,6 +799,7 @@ class FieldScreen implements Screen {
 
   enter() {
     field.onWalk = () => { if (this.enc) { this.enc = false; chat("自动遇敌停止：走动了。", FONT.RED); } }; // 走一步服务端取消 stay，宝石灯同步灭
+    autoTaskHost.field = field; // 自动任务用的 field（换角色重进时刷新）
     this.menus.items.inv = inventory; if (pets) this.menus.setPets(pets);
     this.menus.mail.load(selfStatus?.name ?? ""); if (addressBook.length) this.menus.mail.setBook(addressBook);
     if (familyStatus) this.menus.family.status = familyStatus;
@@ -1037,6 +1064,7 @@ function frame(now: number) {
     console.error(e); // 一帧出错不能让整个渲染循环停掉
   }
   drawModal();
+  autoTask.tick(now); // 自动任务：在模态窗口画完之后推进（能看到刚弹的 NPC 窗口）
   // 开关窗口的声音（202 / 203），这一帧没有别的界面音效时，点到按钮放 217
   const open = (modal ? 1 : 0) + (screen instanceof FieldScreen ? screen.openCount() : 0);
   // 关窗口的声音（203）延后一点再放：回上一页、NPC 换页是"关一个、马上开一个"，那种只放开窗口的 202，不要两声一起响

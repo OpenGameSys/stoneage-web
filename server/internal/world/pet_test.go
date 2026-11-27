@@ -215,7 +215,8 @@ func petBattle(t *testing.T, share bool) {
 		t.Fatalf("宠物应打赢：%+v", end)
 	}
 	if share {
-		// 经验共享：人与宠物拿一样多（按两者里较低的等级 20 折算）
+		// 经验共享：人（按等级 30 折算）与宠物（按等级 20 折算）各拿全队击杀的敌人那份经验；
+		// 这里整队只有自己，与单人打一致
 		if len(end.Pets) != 1 || end.Pets[0].Exp <= 0 || end.Exp != end.Pets[0].Exp {
 			t.Errorf("人与宠物应拿一样多的经验：%+v", end)
 		}
@@ -229,6 +230,77 @@ func petBattle(t *testing.T, share bool) {
 			t.Errorf("宠物经验应为 %d，实际 %d", before+end.Pets[0].Exp, p.Exp)
 		}
 	})
+}
+
+// TestSharedExpTeammates 组队经验共享：敌人由 B（和它的宠物）打倒，没出手的 A 也拿到经验（人物、宠物都拿）。
+func TestSharedExpTeammates(t *testing.T) {
+	w, db, g := setup(t)
+	w.Rules.ShareExp = true
+	ene := petEnemy(t, g, 1)
+	ca, cla := petOwner(t, w, db, "idle", 50, 60) // A：挂机的高等级
+	cb, clb := petOwner(t, w, db, "killer", 10, 60)
+	a, b := int(ca.ID), int(cb.ID)
+	slot := givePet(t, w, b, ene, 10)
+	w.PetState(b, slot, "battle")
+	clb.take()
+	w.SetFlags(a, fsParty)
+	w.Do(func() {
+		pa, pb := w.players[a], w.players[b]
+		pb.x, pb.y = pa.x, pa.y+1 // 站到 A 身边
+		pb.dir = moveDir(0, -1)   // 面向 A
+	})
+	w.PartyRequest(b, 1)
+	w.Do(func() {
+		pa, pb := w.players[a], w.players[b]
+		if !pa.isLeader() || pb.party != pa.party {
+			t.Fatalf("B 应加入 A 的队伍")
+		}
+		w.startBattleWith(pa, []*battle.Fighter{enemyFighter(w, ene, 1, battle.EnemySlot(0))}, nil, nil)
+		if pb.fight == nil || pb.fight.slot != 1 {
+			t.Fatalf("B 应组队入场站在 1 号位")
+		}
+	})
+	clb.take()
+	// A 防御；B 与宠物都用攻击（敌人 1 级，两下内必倒）
+	w.BattleCommand(a, "guard", -1, -1)
+	attack := -1
+	for i, s := range w.game.Battle.Temps[1].Skills {
+		if sk := w.game.Battle.Skills[s]; s >= 0 && sk != nil && sk.Func == "PETSKILL_NormalAttack" {
+			attack = i
+		}
+	}
+	w.BattleCommand(b, "attack", 10, -1)
+	if attack >= 0 {
+		w.BattlePetCommand(b, attack, 10)
+	}
+	msgs := clb.take()
+	if _, ok := find[*proto.BattleTurn](msgs); !ok {
+		t.Fatal("指令齐了应结算")
+	}
+	endA, _ := find[*proto.BattleEnd](cla.take())
+	endB, _ := find[*proto.BattleEnd](msgs)
+	if endA == nil || endB == nil || endA.Result != "win" || endB.Result != "win" {
+		t.Fatalf("都应收到胜利结算：%+v %+v", endA, endB)
+	}
+	// A 没出手也拿到经验；B 打倒的按 B 自己的等级折算
+	if endA.Exp <= 0 {
+		t.Errorf("A 没出手也应拿到全队击杀的经验：%+v", endA)
+	}
+	if endB.Exp <= 0 {
+		t.Errorf("B 应拿到经验：%+v", endB)
+	}
+	// 经验按各自的等级折算：A 50 级、B 10 级都远高于敌人 1 级（差 ≤5 全额），两者应相等
+	if endA.Exp != endB.Exp {
+		t.Errorf("同为全额折算应相等：A %d != B %d", endA.Exp, endB.Exp)
+	}
+	// B 的出战宠物也拿一份（按宠物等级折算）
+	if len(endB.Pets) != 1 || endB.Pets[0].Exp <= 0 {
+		t.Errorf("B 的出战宠物应拿到经验：%+v", endB)
+	}
+	// A 没有出战宠物，不该有宠物经验
+	if len(endA.Pets) != 0 {
+		t.Errorf("A 没有出战宠物不应有宠物经验：%+v", endA)
+	}
 }
 
 func TestPetLevelUp(t *testing.T) {

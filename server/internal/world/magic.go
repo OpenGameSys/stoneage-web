@@ -32,23 +32,35 @@ func (w *World) magicMP(e *entity, m *data.Magic, mp int) int {
 }
 
 func (w *World) equipMagic(e *entity, slot int) (*data.Magic, int) {
+	m, _, _ := w.equipMagics(e, slot)
+	return m, magicMPOf(m, 0)
+}
+
+// equipMagics 是装备位 slot 的咒术（可有两套：私服扩展的第二咒术；镶了宝石时宝石的顶掉道具定义的第一套）。
+func (w *World) equipMagics(e *entity, slot int) (*data.Magic, *data.Magic, int) {
 	if slot < 0 || slot >= data.EquipSlots || e.inv == nil || e.inv[slot] == nil {
-		return nil, 0
+		return nil, nil, 0
 	}
 	it := e.inv[slot]
 	def := w.game.Items[it.ID]
 	if def == nil || w.game.Battle == nil {
-		return nil, 0
+		return nil, nil, 0
 	}
 	id, mp := def.MagicID, def.MagicMP
 	if it.Magic != nil { // 镶上去的宝石带的咒术
 		id, mp = it.Magic[0], it.Magic[1]
 	}
-	m := w.game.Battle.Magics[id]
-	if id < 0 || m == nil {
-		return nil, 0
+	first := w.game.Battle.Magics[id]
+	second := w.game.Battle.Magics[def.MagicID2]
+	return first, second, mp
+}
+
+// magicMPOf：魔法为 nil 时 MP 为 0。
+func magicMPOf(m *data.Magic, mp int) int {
+	if m == nil {
+		return 0
 	}
-	return m, w.magicMP(e, m, mp)
+	return mp
 }
 
 // magicTargetValid 是 MAGIC_isTargetValid（_ATTACK_MAGIC）：0..19 单人都行；20 / 21 一边要"点哪边就是哪边"或"整排"的咒术，
@@ -76,7 +88,21 @@ func (w *World) MagicUse(charID, slot, target int) {
 		if e == nil || e.busy() {
 			return
 		}
-		m, mp := w.equipMagic(e, slot)
+		// slot 100 以上（100..105）是私服扩展的第二套咒术：减 100 后照旧按装备位找
+		which, eslot := 0, slot
+		if slot >= 100 {
+			which, eslot = 1, slot-100
+		}
+		m1, m2, mp1 := w.equipMagics(e, eslot)
+		m, mp := m1, magicMPOf(m1, w.magicMP(e, m1, mp1))
+		if which == 1 {
+			if m2 == nil {
+				return
+			}
+			it := e.inv[eslot]
+			mp = magicMPOf(m2, w.magicMP(e, m2, w.game.Items[it.ID].MagicMP2))
+			m = m2
+		}
 		if m == nil || m.Field == 1 || target < 0 || target >= 6+partyMax {
 			return
 		}

@@ -135,6 +135,7 @@ type World struct {
 	groundSeq, ticks int
 	partnerSeq       int // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
 	partyWarping     bool // 正在把队员跟着队长传送
+	remoteWindow     bool // 正在发远程接任务的 NPC 窗口（QuestTake）：exchangeReply 不检查与 NPC 的距离
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
 	// 有 GM 指令选单、能用 GM 指令（gm.go）；别的玩家收不到选单，送来的指令也不执行
@@ -146,6 +147,7 @@ type World struct {
 	buses     []*entity         // 会走动的 NPC（bus.go tickBuses）
 	warPlace  map[int]*warPlace // 对战场的位置（fmwar.go warPlaces，算一次）
 	qhints    map[int]string    // 事件编号 → 相关 NPC 的提示（quest.go questHints，算一次）
+	qnpcs     []proto.QuestNpc  // 全部任务交换 NPC 的名字与楼层（quest.go questNpcs，算一次）
 	qsettable map[int]bool      // 资料里有办法设起来的事件（quest.go questSettable，算一次）
 	floorVers map[int]string    // 楼层资料的版本（floorVer，客户端拿它决定本机存的地图还能不能用）
 

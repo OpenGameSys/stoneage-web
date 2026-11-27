@@ -126,6 +126,10 @@ export interface MenuHost {
   gmList(kind: string): void;                   // GM 窗口的清单（GmListReq）
   gmDetail(kind: string, id: number): void;     // 清单里一项的详情（GmDetailReq）
   questReq(): void;                             // 任务日志（QuestReq，打开任务窗口时要一次）
+  questTake(id: number): void;                  // 远程接任务（QuestTake，可接任务行点击时）
+  autoOn(): boolean;                            // 自动任务开着吗（任务窗口"自动"列亮哪条）
+  autoQuestId(): number;                        // 自动任务正在跑的任务（-1 没有）
+  autoToggle(q?: QuestEntry): void;             // 开 / 关自动任务（任务窗口的 [自动] / [自动接] 钮）
   vendor(cmd: string, title: string, kinds: number[], slots: number[], prices: number[]): void; // 摆摊（Vendor）
   partyKick(slot: number): void;                // 状态窗口队伍页的踢人（lssproto_KTEAM_send）
   accountReq(): void;                           // 系统窗口"个人信息"：要账号资料（AccountInfoReq）
@@ -199,7 +203,8 @@ export class Menus {
       gold: () => this.items.inv.gold, send: (cmd, title = "", kinds = [], slots = [], prices = []) => host.vendor(cmd, title, kinds, slots, prices),
       chat: (t, c) => host.chat(t, c),
     });
-    this.quests = new QuestWindow({ ui, chat: (t, c) => host.chat(t, c), se: (no) => host.uiSe(no), refresh: () => host.questReq() });
+    this.quests = new QuestWindow({ ui, chat: (t, c) => host.chat(t, c), se: (no) => host.uiSe(no), refresh: () => host.questReq(), take: (id) => host.questTake(id),
+      autoOn: () => host.autoOn(), autoQuestId: () => host.autoQuestId(), autoToggle: (q) => host.autoToggle(q) });
     this.actions = new ActionWindow({ ui, act: (no) => host.action(no), emote: (spr) => host.emote(spr) });
     this.family = new FamilyWindow({
       ui, canvas: host.canvas, send: (t) => host.family(t), reply: (w, b, d) => host.fmReply(w, b, d), chat: (t, c) => host.chat(t, c),

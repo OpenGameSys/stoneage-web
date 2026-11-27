@@ -6,7 +6,7 @@ import "time"
 // 预设值（DefaultRules）除了 ShareExp 都照原版。
 type Rules struct {
 	ExpRate       float64       // 战斗经验的倍率
-	ShareExp      bool          // 经验共享（额外新功能）：战斗结束时还在场的人物、出战宠物、骑宠都拿一样多的经验；false 是原版的谁打倒谁拿
+	ShareExp      bool          // 经验共享（额外新功能）：我方整队（人物、出战宠物、复制体，各含自己的宠物）打倒的敌人都算自己的，各自按自己的等级折算拿一份；false 是原版的谁打倒谁拿
 	DropRate      float64       // 战利品机率的倍率（原版是敌人资料里的千分比）
 	EncounterRate float64       // 遇敌机率的倍率（0 不会遇敌）
 	TurnTime      time.Duration // 每回合选指令的时间（原版 30 秒）

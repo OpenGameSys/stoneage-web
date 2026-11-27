@@ -473,24 +473,33 @@ export class ItemWindow {
     rects.push([x, y, x + 272, y + 280]);
     ui.image(CG.JUJUTU_WND, mx, my + 10);
     const mp = this.host.mp();
-    const list = this.inv.items.filter((i) => i.slot < 5 && i.magic).sort((p, q) => p.slot - q.slot);
+    // 装备位上最多两套咒术（第二套是私服扩展）：列成两行
+    const list: { m: InvItem; which: 1 | 2 }[] = [];
+    this.inv.items.filter((i) => i.slot < 5).sort((p, q) => p.slot - q.slot).forEach((i) => {
+      if (i.magic) list.push({ m: i, which: 1 });
+      if (i.magic2) list.push({ m: i, which: 2 });
+    });
     if (list.length === 0) ui.text(x + 30, y + 35, "没有咒术", FONT.WHITE);
-    list.forEach((m, i) => {
-      const id = `jujutu-${m.slot}`;
+    list.forEach(({ m, which }, i) => {
+      const name = which === 2 ? m.magic2 : m.magic, memo = which === 2 ? m.magic2Memo : m.magicMemo,
+        mm = which === 2 ? m.magic2Mp : m.magicMp, fld = which === 2 ? m.magic2Field : m.magicField,
+        tgt = which === 2 ? m.magic2Target : m.magicTarget;
+      const id = `jujutu-${m.slot}-${which}`;
+      const eslot = which === 2 ? m.slot + 100 : m.slot; // 第二套咒术的装备位是 slot+100（服务端 MagicUse 认 100 以上）
       let color = FONT.WHITE;
-      if (this.jujutu === m.slot) color = FONT.AQUA;
-      if (m.magicMp > mp) color = FONT.RED;
-      if (m.magicField === MAGIC_FIELD_BATTLE) color = FONT.GRAY;
-      const pad = Math.max(0, (16 * 8 - measure(m.magic)) / 2); // CenteringStr(MAGIC_NAME_LEN)
-      const clicked = ui.text(x + 30 + pad, y + 35 + i * 28, m.magic, color, id);
+      if (this.jujutu === eslot) color = FONT.AQUA;
+      if (mm > mp) color = FONT.RED;
+      if (fld === MAGIC_FIELD_BATTLE) color = FONT.GRAY;
+      const pad = Math.max(0, (16 * 8 - measure(name)) / 2); // CenteringStr(MAGIC_NAME_LEN)
+      const clicked = ui.text(x + 30 + pad, y + 35 + i * 28, name, color, id);
       if (ui.hovered(id)) {
-        ui.text(x + 155, y + 183, `${String(m.magicMp).padStart(2, " ")}/${String(mp).padStart(2, " ")}`, FONT.WHITE);
-        wrapBytes(m.magicMemo, 22).forEach((l, k) => ui.text(x + 74, y + 208 + k * 24, l, FONT.WHITE));
+        ui.text(x + 155, y + 183, `${String(mm).padStart(2, " ")}/${String(mp).padStart(2, " ")}`, FONT.WHITE);
+        wrapBytes(memo, 22).forEach((l, k) => ui.text(x + 74, y + 208 + k * 24, l, FONT.WHITE));
         ui.image(m.image, x + 37, y + 220);
       }
-      if (!clicked || m.magicField === MAGIC_FIELD_BATTLE || m.magicMp > mp) return;
-      if (m.magicTarget === MAGIC_TARGET_MYSELF) this.host.magicUse(m.slot, 0);
-      else if (m.magicTarget === MAGIC_TARGET_OTHER) { this.jujutu = m.slot; this.wndNo = 2; }
+      if (!clicked || fld === MAGIC_FIELD_BATTLE || mm > mp) return;
+      if (tgt === MAGIC_TARGET_MYSELF) this.host.magicUse(eslot, 0);
+      else if (tgt === MAGIC_TARGET_OTHER) { this.jujutu = eslot; this.wndNo = 2; }
     });
     if (ui.image(CG.RETURN_BTN, mx, y + 272, "jujutu-back") && ui.clicked("jujutu-back")) { this.wndNo = 0; this.jujutu = -1; }
     if (ui.mouse.rightClicked) { this.wndNo = 0; this.jujutu = -1; }
@@ -513,11 +522,12 @@ export class ItemWindow {
         this.itemNo = -1; this.wndNo = 0;
         return;
       }
-      const m = this.item(this.jujutu);
+      const m = this.item(this.jujutu >= 100 ? this.jujutu - 100 : this.jujutu);
       if (!m) { this.wndNo = 1; return; }
-      this.host.magicUse(m.slot, r.target);
+      this.host.magicUse(this.jujutu, r.target);
       // MP 不够再用一次就回到咒术窗口
-      if (m.magicMp > this.host.mp() - m.magicMp) this.wndNo = 1;
+      const mm = this.jujutu >= 100 ? m.magic2Mp : m.magicMp;
+      if (mm > this.host.mp() - mm) this.wndNo = 1;
     });
     const back = (ui.image(CG.RETURN_BTN, mx, y + 287, "select-back") && ui.clicked("select-back")) || ui.mouse.rightClicked;
     if (back) { this.wndNo = this.jujutu >= 0 ? 1 : 0; this.itemNo = -1; }

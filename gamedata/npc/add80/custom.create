@@ -1,0 +1,13 @@
+NPCCREATE
+# 福利商店（渔村 70,67）：卖滋润lv2之弓(免气)，价格 0
+{
+floorid=2000
+borncorner=70,67,70,67
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=福利商店
+enemy=npcgen_shop|file:add80/custom/shop_free
+}

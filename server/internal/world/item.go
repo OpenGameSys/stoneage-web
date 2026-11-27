@@ -165,10 +165,16 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		msg.Items = append(msg.Items, invItem(i, it, def))
-		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
-		if m, mp := w.equipMagic(e, i); m != nil {
-			x := &msg.Items[len(msg.Items)-1]
-			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
+		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）；第二套是私服扩展（itemset6 栏 62/63）
+		m1, m2, mp1 := w.equipMagics(e, i)
+		x := &msg.Items[len(msg.Items)-1]
+		if m1 != nil {
+			mp := w.magicMP(e, m1, mp1)
+			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m1.Name, m1.Comment, mp, m1.Field, m1.Target, m1.Dead, m1.Func, m1.Option
+		}
+		if m2 != nil {
+			mp := w.magicMP(e, m2, def.MagicMP2)
+			x.Magic2, x.Magic2Memo, x.Magic2Mp, x.Magic2Field, x.Magic2Target, x.Magic2Dead, x.Magic2Func, x.Magic2Option = m2.Name, m2.Comment, mp, m2.Field, m2.Target, m2.Dead, m2.Func, m2.Option
 		}
 	}
 	e.client.Send(msg)

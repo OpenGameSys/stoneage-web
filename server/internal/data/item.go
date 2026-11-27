@@ -82,6 +82,8 @@ type ItemDef struct {
 	AttribValue int
 	MagicID     int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
 	MagicMP     int       // 用这个咒术要的 MP（magicusemp）
+	MagicID2    int       // 第二个咒术（私服扩展：itemset6 栏 62，原版没有；-1 没有）
+	MagicMP2    int       // 第二个咒术要的 MP（栏 63，0 时按第一个的 MP）
 	Resist      [6][2]int // 毒、麻、眠、石、醉、乱抗性
 	VanishDrop  bool
 	Uses        int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
@@ -123,7 +125,9 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
-			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
+			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58),
+			MagicID2: num(c[61], -1), MagicMP2: v(62),
+			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}
 

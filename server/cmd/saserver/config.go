@@ -37,7 +37,7 @@ type Config struct {
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
 type RulesConfig struct {
 	ExpRate       float64 `yaml:"expRate"`        // 战斗经验倍率
-	ShareExp      bool    `yaml:"shareExp"`       // 人物、出战宠物、骑宠都拿一样多的经验（false：原版的谁打倒谁拿）
+	ShareExp      bool    `yaml:"shareExp"`       // 我方整队打倒的敌人都算自己的，各自按自己的等级折算拿一份（false：原版的谁打倒谁拿）
 	DropRate      float64 `yaml:"dropRate"`       // 战利品机率倍率
 	EncounterRate float64 `yaml:"encounterRate"`  // 遇敌机率倍率（0 不会遇敌）
 	TurnTime      int     `yaml:"turnTime"`       // 每回合选指令的秒数

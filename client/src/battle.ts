@@ -250,7 +250,7 @@ export class BattleScreen {
   private magicMenu = false;     // 咒术窗口（BattleButtonJujutsu）
   private itemPick: InvItem | null = null; // 选好的道具，选目标中
   private petChange = false;     // 换宠物的窗口（BattleButtonPet）
-  private magicItem: InvItem | null = null; // 选好的咒术（BattleJujutuNo），选目标中
+  private magicItem: { m: InvItem; which: 1 | 2 } | null = null; // 选好的咒术（BattleJujutuNo），选目标中；which 2 是私服扩展的第二套咒术
   private fieldAttr = 0;         // 战场属性（BV）：0 无 1 地 2 水 3 火 4 风
   private sent = false;
   // 宠物的指令面板（BattleMenuProc 的 BATTLE_MENU_PET）：人下完指令后滑入
@@ -432,7 +432,7 @@ export class BattleScreen {
       const up = (n: number) => { const m = Math.min(12, Math.max(0, n)); return (24 * m - m * (m - 1)) / 4; };
       const yy = p.stay ? y : f < 12 ? y - up(f) : f < 24 ? y - 39 + (39 - up(24 - f)) : y;
       if (p.icon) ui.image(p.icon, x, yy);
-      if (p.text) ui.texts.push({ x, y: yy - 8, text: p.text, color: p.color ?? FONT.RED, align: "center" });
+      if (p.text) ui.texts.push({ x, y: yy - 8, text: p.text, color: p.color ?? FONT.RED, size: 17, align: "center" }); // 伤害数字放大 1.2 倍（默认 14）
     } });
   }
 
@@ -1329,7 +1329,8 @@ export class BattleScreen {
     }
     for (const a of list) {
       // 头顶名字（BattleNameDisp：F11 开关，全部 20 人 "名字 LVn"，自己与自己的宠物黄字）；敌人的常显（原版要滑鼠移上去才显示）
-      if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 96), text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
+      // 名字在 y-104，不压下方 y-80 起的血条
+      if (!a.dead && (a.f.slot >= 10 || this.host.names())) ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 104), text: `${a.f.name} LV${a.f.level}`, color: a.f.slot === this.me || a.f.slot === this.me + 5 ? FONT.YELLOW : FONT.WHITE, align: "center" });
       // 异常状态动画（katino）
       if (a.status > 0 && !a.dead) this.animAt(STATUS_SPR[a.status], a.x, a.y - 64, now);
       // 己方头顶的血条（HpMeterDisp）
@@ -1491,21 +1492,29 @@ export class BattleScreen {
     ui.image(JUJUTU.WND, mx, my + 4);
     const me = this.fighters.get(this.me);
     const mp = me?.mp ?? 0;
-    const list = this.magics();
+    // 装备位上最多两套咒术（第二套是私服扩展）：列成两行
+    const list: { m: InvItem; which: 1 | 2 }[] = [];
+    this.magics().forEach((i) => {
+      list.push({ m: i, which: 1 });
+      if (i.magic2) list.push({ m: i, which: 2 });
+    });
     if (list.length === 0) ui.text(x + 30, y + 35, "没有咒术", FONT.WHITE);
-    list.forEach((m, i) => {
-      const id = `bmagic-${m.slot}`;
-      const color = m.magicField === MAGIC_FIELD_MAP ? FONT.GRAY : m.magicMp > mp ? FONT.RED : FONT.WHITE;
-      const name = m.magic, pad = Math.max(0, (16 * 8 - measure(name)) / 2); // CenteringStr(MAGIC_NAME_LEN)
+    list.forEach(({ m, which }, i) => {
+      const name = which === 2 ? m.magic2 : m.magic, memo = which === 2 ? m.magic2Memo : m.magicMemo,
+        mm = which === 2 ? m.magic2Mp : m.magicMp, fld = which === 2 ? m.magic2Field : m.magicField,
+        tgt = which === 2 ? m.magic2Target : m.magicTarget, dead = which === 2 ? m.magic2Dead : m.magicDead;
+      const id = `bmagic-${m.slot}-${which}`;
+      const color = fld === MAGIC_FIELD_MAP ? FONT.GRAY : mm > mp ? FONT.RED : FONT.WHITE;
+      const pad = Math.max(0, (16 * 8 - measure(name)) / 2); // CenteringStr(MAGIC_NAME_LEN)
       const clicked = ui.text(x + 30 + pad, y + 35 + i * 28, name, color, id);
       if (ui.hovered(id)) {
-        ui.text(x + 155, y + 183, `${String(m.magicMp).padStart(2, " ")}/${String(mp).padStart(2, " ")}`, FONT.WHITE);
-        wrapBytes(m.magicMemo, 22).forEach((l, k) => ui.text(x + 74, y + 208 + k * 24, l, FONT.WHITE));
+        ui.text(x + 155, y + 183, `${String(mm).padStart(2, " ")}/${String(mp).padStart(2, " ")}`, FONT.WHITE);
+        wrapBytes(memo, 22).forEach((l, k) => ui.text(x + 74, y + 208 + k * 24, l, FONT.WHITE));
         ui.image(m.image, x + 37, y + 220);
       }
-      if (clicked && m.magicField !== MAGIC_FIELD_MAP && m.magicMp <= mp) {
-        this.magicMenu = false; this.magicItem = m;
-        if (m.magicTarget === M_MYSELF) this.submitMagic(m, this.me); // 只能对自己：直接送出
+      if (clicked && fld !== MAGIC_FIELD_MAP && mm <= mp) {
+        this.magicMenu = false; this.magicItem = { m, which };
+        if (tgt === M_MYSELF) this.submitMagic({ m, which }, this.me); // 只能对自己：直接送出
       }
     });
     if (ui.image(CG.CLOSE_BTN, mx, y + 272, "bmagic-close") && ui.clicked("bmagic-close")) this.magicMenu = false;
@@ -1516,8 +1525,11 @@ export class BattleScreen {
    * 单人送位置；我方全体 20、敌方全体 21、全体 22；"点哪边就是哪边"按点的那边送 20 / 21；一排按点的人在哪排送 26 / 25 / 23 / 24；
    * 不能对倒下的人用的咒术（deadTargetFlag 为假）倒下的人不能点。鼠标停着时同一组的人一起框起来。右键回到咒术窗口。
    */
-  private magicTarget(m: InvItem) {
-    this.chooseTarget(m.magicTarget, m.magicDead, (to) => this.submitMagic(m, to), () => { this.magicItem = null; this.magicMenu = true; });
+  private magicTarget(sel: { m: InvItem; which: 1 | 2 }) {
+    const m = sel.which === 2
+      ? { ...sel.m, magic: sel.m.magic2, magicMemo: sel.m.magic2Memo, magicMp: sel.m.magic2Mp, magicField: sel.m.magic2Field, magicTarget: sel.m.magic2Target, magicDead: sel.m.magic2Dead }
+      : sel.m;
+    this.chooseTarget(m.magicTarget, m.magicDead, (to) => this.submitMagic(sel, to), () => { this.magicItem = null; this.magicMenu = true; });
   }
 
   /**
@@ -1576,10 +1588,12 @@ export class BattleScreen {
     }
   }
 
-  private submitMagic(m: InvItem, target: number) {
+  private submitMagic(sel: { m: InvItem; which: 1 | 2 }, target: number) {
     if (this.sent) return;
     this.sent = true; this.offButtons(); this.lastButton = "magic";
-    this.host.send("magic", target, m.slot);
+    // 第二套咒术的目标编号 30..31（服务端减 30 后照旧解析；31 即"用第二个"）
+    const to = sel.which === 2 ? 31 : target;
+    this.host.send("magic", to, sel.m.slot);
     this.afterPlayer("magic");
   }
 
@@ -1631,7 +1645,11 @@ export class BattleScreen {
     this.aiLabel = cmd.label;
     this.aiPet = cmd.pet;
     switch (cmd.kind) {
-      case "magic": this.submitMagic({ slot: cmd.item } as InvItem, cmd.target); break;
+      case "magic": { // AI 也用装备位上的咒术；没有目标号 31 的第二套（AI 不用扩展咒术）
+        const m = this.magics().find((i) => i.slot === cmd.item) ?? ({ slot: cmd.item } as InvItem);
+        this.submitMagic({ m, which: 1 }, cmd.target);
+        break;
+      }
       case "item": this.submitItem(cmd.item, cmd.target); break;
       case "skip": this.sent = true; if (!this.petSent) this.sendPet(...cmd.pet); break;
       default: this.submit(cmd.kind, cmd.target);

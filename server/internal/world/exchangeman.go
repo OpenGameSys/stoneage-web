@@ -157,10 +157,11 @@ func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
 	}
 }
 
-// exchangeReply 是 NPC_ExChangeManWindowTalked：离 NPC 超过 2 格不处理；按窗口编号与按钮决定下一个 NPC_MsgDisp。
+// exchangeReply 是 NPC_ExChangeManWindowTalked：离 NPC 超过 2 格不处理（远程接任务的窗口不查，QuestTake）；
+// 按窗口编号与按钮决定下一个 NPC_MsgDisp。
 func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string) {
 	defer w.flushQuests(p)
-	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
+	if !win.remote && max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
 		return
 	}
 	st := exState{key: win.cost, page: win.event}
