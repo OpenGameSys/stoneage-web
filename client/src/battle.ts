@@ -207,7 +207,8 @@ export interface BattleHost {
   pets(): S2CPets | null;
   inventory(): S2CInventory;
   chat(text: string, color: string): void;
-  auto(): boolean; // 是否开着自动战斗
+  auto(): boolean; // 是否开着自动战斗（含快速战斗：快速战斗也自动下指令）
+  autoSetting(): boolean; // 自动战斗开关本身的状态（右下角斧头钮的亮 / 灰，与地图画面一致）
   toggleAuto(): void;       // 切换自动战斗（menus.toggleAuto，聊天提示开 / 关）
   aiSettings(): AiSettings; // 战斗设定（ai.ts）
   aiMemory(): AiMemory;     // 智能战斗学到的伤害（aismart.ts）
@@ -351,6 +352,15 @@ export class BattleScreen {
       if (ev[i].actor < 0) {
         // 战场属性的回合数到了，回到无属性
         if (ev[i].kind === "field") this.queue.push(this.waitStep(1, () => { this.fieldAttr = 0; }));
+        continue;
+      }
+      // 合击（joint ≥ 2、同一目标；actor 可以相同——空手连击的合击是同一人连续几下）合成一组演出：
+      // 一起冲上去、挨个出招、一起走回来
+      if (ev[i].kind === "attack" && ev[i].joint >= 2) {
+        let j = i, t = ev[i].target;
+        while (j < ev.length - 1 && ev[j + 1].kind === "attack" && ev[j + 1].joint >= 2 && ev[j + 1].target === t) j++;
+        this.queue.push(...this.jointAttackSteps(ev.slice(i, j + 1)));
+        i = j;
         continue;
       }
       // 同一个人的连击合成一组：只在第一下前走过去、最后一下后走回来
@@ -854,6 +864,64 @@ export class BattleScreen {
   }
 
   /**
+   * 合击（额外新功能，服务端 joint ≥ 2）：几名成员的行动顺序值相同、指向同一目标，合并成一次同时攻击（必中）。
+   * 演出：所有人一起冲到目标面前，按事件顺序挨个做攻击动作与结算（前一人动作播完接后一人，不一个个走回去），
+   * 全部打完一起走回原位。伤害一样是每下单独弹（服务端各自结算）。
+   */
+  private jointAttackSteps(group: BattleEvent[]): Step[] {
+    const atk = group.filter((e) => this.fighters.get(e.actor) && !this.fighters.get(e.actor)!.gone);
+    if (atk.length === 0) return [];
+    const steps: Step[] = [];
+    const t0 = this.fighters.get(atk[0].target);
+    if (!t0) return [];
+    const runners = atk.map((e) => this.fighters.get(e.actor)!);
+    // 一起冲上去：走到离目标 64 像素的正面（近战）；远程武器的事件不会进合击（服务端过滤），这里只演近战
+    const front = (r: Fighter): [number, number] => {
+      const dx = r.homeX - t0.homeX, dy = r.homeY - t0.homeY, len = Math.hypot(dx, dy) || 1;
+      return [t0.homeX + dx / len * 64, t0.homeY + dy / len * 64];
+    };
+    steps.push(this.waitStep(1, (now) => {
+      for (const r of runners) { this.showSkill(atk[0].skill, now); this.skillIcon(r, atk[0].icon, now); }
+    }));
+    const moves = runners.map((r) => this.moveStep(r, () => front(r), 350, false));
+    steps.push((now) => moves.map((m) => m(now)).every(Boolean));
+    // 挨个出招：每个人一个攻击动作，命中帧结算（与 attackSteps 的单下攻击一样）
+    for (const e of atk) {
+      const a = this.fighters.get(e.actor)!, t = this.fighters.get(e.target) ?? t0;
+      if (!t) continue;
+      const g = e.guardian >= 0 ? this.fighters.get(e.guardian) : undefined;
+      if (g) steps.push(this.moveStep(g, () => {
+        const [fx, fy] = front(t);
+        return [(fx + t.homeX) / 2, (fy + t.homeY) / 2];
+      }, 200));
+      let hit = false, at = 0, ended = 0;
+      const strike = (now: number) => {
+        if (hit) return;
+        hit = true; this.applyHit(e, g ?? t, a, now);
+        if (e.damage > 0 || e.result === "vanish" || e.result === "absorb") a.freeze(now, (e.result === "critical" ? 32 : 8) * FRAME);
+      };
+      steps.push((now) => {
+        if (at === 0) {
+          at = now;
+          a.dir = dirToward(t.x - a.x, t.y - a.y);
+          a.play(ANIM.ATTACK, now, false, () => strike(this.vnow));
+        }
+        if (!hit && now - at > 2500) strike(now);
+        if (!hit) return false;
+        if (ended === 0 && a.idle(this.host.assets, now)) ended = now;
+        if (ended === 0 && now - at > 4000) ended = now;
+        return ended > 0 && now - ended >= 10 * FRAME;
+      });
+      if (g) steps.push(this.moveStep(g, () => [g.homeX, g.homeY], 200));
+    }
+    // 一起走回原位
+    const backs = runners.map((r) => this.walkStep(r, () => [r.homeX, r.homeY]));
+    steps.push((now) => backs.map((m) => m(now)).every(Boolean));
+    steps.push(this.waitStep(1, () => { for (const r of runners) r.dir = r.homeDir(); }));
+    return steps;
+  }
+
+  /**
    * 飞行物（oft.cpp 的 T_PRIO_BOW 物件）：每帧按 pos() 的位置画，pos() 回 null 就消失。
    * 图号 ≥ 100000 是动画（按 dir 取攻击动作，循环播放），否则是地图图号。
    */
@@ -1222,8 +1290,8 @@ export class BattleScreen {
       if (gem.frame(this.host.ui, GEM_POS[0], GEM_POS[1], this.host.autoEncount(), "gem-enc")) this.host.setAutoEncount(!this.host.autoEncount());
       if (this.host.ui.hovered("gem-enc")) this.host.ui.bottomLine = this.host.autoEncount() ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
       // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
-      if (gem.autoFrame(this.host.ui, AUTO_POS[0], AUTO_POS[1], this.host.auto(), "gem-auto")) this.host.toggleAuto();
-      if (this.host.ui.hovered("gem-auto")) this.host.ui.bottomLine = this.host.auto() ? "自动战斗开着，点这里关闭。" : "自动战斗（ＡＩ模式）：点这里开启。";
+      if (gem.autoFrame(this.host.ui, AUTO_POS[0], AUTO_POS[1], this.host.autoSetting(), "gem-auto")) this.host.toggleAuto();
+      if (this.host.ui.hovered("gem-auto")) this.host.ui.bottomLine = this.host.autoSetting() ? "自动战斗开着，点这里关闭。" : "自动攻击模式（自动战斗）：点这里开启。";
     }
     if (idle && this.end) {
       if (!this.endIdleAt) this.endIdleAt = now;

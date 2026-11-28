@@ -426,7 +426,11 @@ const app: App = {
         inventory: () => inventory,
         chat,
         auto: () => settings.autoBattle || quick,
-        toggleAuto: () => menusOf()?.toggleAuto(),
+        autoSetting: () => settings.autoBattle,
+        toggleAuto: () => { // 战斗画面里 screen 不是 FieldScreen（menusOf() 为 null）：直接改设置再说提示
+            settings.autoBattle = !settings.autoBattle;
+            chat(settings.autoBattle ? "开启自动攻击模式！" : "关闭自动攻击模式！", FONT.RED);
+        },
         quick: () => quick,
     names: () => settings.names,
         autoEncount: () => back.autoEncount(),
@@ -971,7 +975,7 @@ class FieldScreen implements Screen {
     if (ui.hovered("gem-partner")) ui.bottomLine = "强力伴侣：点这里召唤 / 收回自己的复制体（人物与出战宠物 70% 能力值，战斗中自动攻击）。";
     // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
     if (gem.autoFrame(ui, AUTO_POS[0], AUTO_POS[1], settings.autoBattle, "gem-auto")) this.menus.toggleAuto();
-    if (ui.hovered("gem-auto")) ui.bottomLine = settings.autoBattle ? "自动战斗开着，点这里关闭。" : "自动战斗（ＡＩ模式）：点这里开启。";
+    if (ui.hovered("gem-auto")) ui.bottomLine = settings.autoBattle ? "自动战斗开着，点这里关闭。" : "自动攻击模式（自动战斗）：点这里开启。";
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {

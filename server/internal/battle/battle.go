@@ -292,6 +292,7 @@ type Event struct {
 	Status   int    // 目标（无目标时为本人）行动后的异常状态
 	Guardian int    // 替目标挡下攻击的守护者位置，-1 为无
 	Combo    bool   // 同一个人接下来还有一下（连击），不用走回原位
+	Joint    int    // 合击（额外新功能）：这一击是几人合击的一下（≥2 时与相邻同 actor 的连击演出同组）
 	ActorHP  int    // 行动者行动后的 HP（吸血）
 	MPDamage int
 	Guarded  bool // 目标处于防御（客户端的命中特效用蓝色）
@@ -436,6 +437,12 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+// ord 是行动顺序里的一项（Resolve 内部用）。
+type ord struct {
+	slot, dex int
+	f         *Fighter // 下指令的人（换宠物后同一个位置换了人，新来的这回合不行动）
+}
+
 // Resolve 执行一回合：玩家的指令由 cmds 给出（没有的当作 None），敌人按行动方针决定，然后按速度依次行动。
 func (b *Battle) Resolve(cmds map[int]Command) []Event {
 	b.Turn++
@@ -471,10 +478,6 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 		all[i] = b.setup(f, c)
 	}
 	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
-	type ord struct {
-		slot, dex int
-		f         *Fighter // 下指令的人（换宠物后同一个位置换了人，新来的这回合不行动）
-	}
 	var order []ord
 	for i, c := range all {
 		w := b.F[i].rideQuick() + 20
@@ -500,6 +503,9 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 	})
 
 	var ev []Event
+	// 合击（额外新功能）：行动顺序值相同、都是普通攻击、指向同一目标的同侧成员合并成一次同时攻击——
+	// 伤害叠加、演出一起冲上去、跳过闪避判定（必中）。人+人、人+宠、宠+宠都算。
+	grp := b.jointGroups(order, all)
 	for _, o := range order {
 		f := b.F[o.slot]
 		if f != o.f || !f.Alive() {
@@ -517,6 +523,12 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 				continue
 			}
 		}
+		if g, isIn := grp[o.slot]; isIn && len(g) >= 2 {
+			if o.slot == g[0] { // 组长：等组员依次补上行动前处理并攻击（合击必中）
+				b.groupAttack(g, all, &ev)
+			}
+			continue // 组员由组长一并执行
+		}
 		b.act(f, c, &ev)
 		b.afterAct(f, &ev)
 	}
@@ -531,7 +543,95 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 	return ev
 }
 
-// statusSeq 是行动前的状态处理（battle.c）：不能动的改为无行动；各状态回合数 −1，到 0 解除；
+// jointGroups 找出这回合的合击组：行动顺序值相同、同侧、指令都是普通攻击（不含技能、道具、回力镖、防御等）、
+// 指向同一个还活着的目标。返回 slot → 组内 slot 列表（按行动顺序排列，组长在最前）。
+// 组员在 order 里本来排在组长之后，这里不改顺序——执行到组长时把整组一起打出去。
+func (b *Battle) jointGroups(order []ord, all map[int]Command) map[int][]int {
+	grps := map[int][]int{}
+	taken := map[int]bool{} // 已进组的人不再参与后面组的成立（否则 B、C 在 A 的组成立后又自己成组，同一目标挨两轮合击）
+	for i := 0; i < len(order); i++ {
+		a := order[i]
+		if taken[a.slot] {
+			continue
+		}
+		ca, okA := all[a.slot]
+		if !okA || !b.jointOK(a.f, ca) {
+			continue
+		}
+		// 行动顺序值不要求完全相同：相差 ≤ 较快一方 w（速度+20）的 8% 就算同时行动（原版要求完全相同，
+		// 实际几乎撞不出来；8% 让同速的约 89% 回合成击、速度差 20% 以上基本不出）
+		tol := int(float64(a.f.rideQuick()+20) * 0.08)
+		g := []int{a.slot}
+		for j := i + 1; j < len(order); j++ {
+			o := order[j]
+			if taken[o.slot] {
+				continue
+			}
+			if a.dex-o.dex > tol || o.dex-a.dex > tol || o.f.Side() != a.f.Side() {
+				continue
+			}
+			co, ok := all[o.slot]
+			if !ok || !b.jointOK(o.f, co) || co.Target != ca.Target || co.Target < 0 || co.Target >= Slots {
+				continue
+			}
+			if t := b.F[co.Target]; !t.Alive() || t.hidden {
+				continue
+			}
+			g = append(g, o.slot)
+		}
+		if len(g) >= 2 {
+			for _, s := range g {
+				grps[s] = g
+				taken[s] = true
+			}
+		}
+	}
+	return grps
+}
+
+// jointOK 判断一个指令能不能参加合击：普通攻击（charge / 地底回补的 Attack 一样算），不用技能、
+// 不是用道具、不是远程武器（弓乱射、投掷斧、碎石器、回力镖都是站原地的演出，合不上"一起冲上去"）。
+func (b *Battle) jointOK(f *Fighter, c Command) bool {
+	return c.Kind == Attack && c.Skill == nil && c.ItemFunc == "" && shootKind(f.Weapon) == 0
+}
+
+// groupAttack 执行一个合击组：组长先照常攻击（必中），然后组员依次补上行动前处理（状态、忠诚）
+// 并攻击同一个目标（必中）。组员的事件沿用组长的 Target，演出上客户端把 Joint ≥ 2 的攻击并成
+// 一起冲上去的合击。组员这回合的行动就此结束（order 里的记录跳过）。
+func (b *Battle) groupAttack(group []int, all map[int]Command, ev *[]Event) {
+	for k, s := range group {
+		f := b.F[s]
+		if f == nil || !f.Alive() || !b.jointOK(f, all[s]) {
+			continue
+		}
+		var c Command
+		if k > 0 {
+			// 组员：行动前处理（状态、忠诚）也照常做；order 里已经没有这个 slot，不会再行动一次
+			var ok bool
+			if c, ok = b.statusSeq(f, all[s], ev); !ok || !f.Alive() {
+				continue
+			}
+			if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) {
+				if c, ok = b.loyalCheck(f, c, ev); !ok {
+					continue
+				}
+			}
+		} else {
+			c = all[s] // 组长：外层已做过 statusSeq / loyalCheck
+		}
+		if c.Kind != Attack { // 忠诚 / 混乱把指令改掉了（不听话、乱打）：照常行动，不参加合击
+			b.act(f, c, ev)
+			b.afterAct(f, ev)
+			continue
+		}
+		b.attackSeq(f, c.Target, attackOpts{joint: len(group), noDuck: true}, ev)
+		b.afterAct(f, ev)
+		if done, _ := b.Over(); done {
+			break
+		}
+	}
+}
+
 // 中毒扣血（不会扣死）；混乱时 80% 改成随机攻击任意一方的一个人。返回 false 表示这次不行动。
 func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	b.tickImprecate(f, ev)
@@ -688,6 +788,8 @@ type attackOpts struct {
 	gbreak   int // 1 破除防御，2 破除防御之2
 	drain    int // 吸血：伤害的百分比回到自己身上
 	mpDamage int // MP 攻击：目标 MP 的百分比
+	noDuck   bool    // 合击必中（额外新功能）：跳过闪避判定
+	joint    int     // 合击人数（额外新功能），≥2 时写进事件的 Joint
 	// skill2.go 的技能
 	noCounter  bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
 	criMod     float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
@@ -809,9 +911,12 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if d.Pet && d.Slot-5 == a.Slot {
 		d.AIDelta += aiFixSekkan // 主人打自己的宠物
 	}
-	if b.duck(a, d, o.duckMod) {
+	if !o.noDuck && b.duck(a, d, o.duckMod) {
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
+	}
+	if o.joint >= 2 {
+		e.Joint = o.joint
 	}
 	if !isCounter {
 		if g, ok := b.guardian[d.Slot]; ok {

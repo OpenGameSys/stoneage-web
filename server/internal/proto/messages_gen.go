@@ -165,6 +165,7 @@ type BattleEvent struct {
 	Level     int    `json:"level,omitempty"`
 	MaxHp     int    `json:"maxHp,omitempty"`
 	Att       string `json:"att,omitempty"`
+	Joint     int    `json:"joint,omitempty"`
 }
 
 type ShopItem struct {

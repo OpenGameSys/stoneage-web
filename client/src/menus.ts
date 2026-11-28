@@ -320,10 +320,10 @@ export class Menus {
   /** 家族功能钮（FIELD_FUNC_CHANNEL）：还没加入家族时"请先加入家族。"，否则开关家族选单 */
   openFamily() { this.family.toggle(); }
 
-  /** 自动战斗开关（系统菜单的"自动战斗"、PageUp / PageDown）：开启时说"开启ＡＩ模式！" */
+  /** 自动战斗开关（系统菜单的"自动战斗"、PageUp / PageDown）：开启时说"开启自动攻击模式！" */
   toggleAuto(say = true) {
     settings.autoBattle = !settings.autoBattle;
-    if (say) this.host.chat(settings.autoBattle ? "开启ＡＩ模式！" : "关闭ＡＩ模式！", FONT.RED);
+    if (say) this.host.chat(settings.autoBattle ? "开启自动攻击模式！" : "关闭自动攻击模式！", FONT.RED);
     this.changed();
   }
 

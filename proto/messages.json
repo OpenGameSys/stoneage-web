@@ -529,6 +529,10 @@
       [
         "att",
         "string"
+      ],
+      [
+        "joint",
+        "int"
       ]
     ],
     "ShopItem": [

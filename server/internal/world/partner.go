@@ -233,19 +233,27 @@ func (w *World) cleanupClones(e *entity) {
 	}
 }
 
-// resolveClones 是 resolveTurn 开头调用的：给每个复制体注入这回合的指令（本体与宠物都普通攻击最近能打的敌人，
-// 即 pickTarget(-1) 的随机目标），这样 tryResolve 不会因为复制体没有指令而卡住。
+// resolveClones 是 resolveTurn 开头调用的：给每个复制体注入这回合的指令（本体与宠物都普通攻击，
+// 目标照自己的本体这回合选的目标——大家指同一个目标才有合击；本体没下指令 / 目标无效时 -1 随机），
+// 这样 tryResolve 不会因为复制体没有指令而卡住。
 func (w *World) resolveClones(room *battleRoom) {
 	for _, m := range room.members {
 		if !isClone(m) || m.fight == nil { // 结算中途 fight 可能已被清掉（endMember）
 			continue
 		}
 		ft := m.fight
+		target := -1
+		for _, o := range room.members { // 本体就是 m.partner 指向的那个实体（本体自己的 partner 是 nil，不能拿 o.partner 比较）
+			if o == m.partner && o.fight != nil && o.fight.cmd != nil && o.fight.cmd.Target >= 0 {
+				target = o.fight.cmd.Target
+				break
+			}
+		}
 		if ft.cmd == nil && ft.b.F[ft.slot].Alive() {
-			ft.cmd = &battle.Command{Kind: battle.Attack, Target: -1}
+			ft.cmd = &battle.Command{Kind: battle.Attack, Target: target}
 		}
 		if ft.petCmd == nil && ft.pet >= 0 && ft.b.F[ft.slot+5] != nil && ft.b.F[ft.slot+5].Alive() {
-			ft.petCmd = &battle.Command{Kind: battle.Attack, Target: -1}
+			ft.petCmd = &battle.Command{Kind: battle.Attack, Target: target}
 		}
 	}
 }
