@@ -38,6 +38,20 @@ func (w *World) ClonePartner(charID int) {
 				w.removePartner(s, e, "")
 			}
 			w.sysMsg(e, "强力伴侣已收回。", colorYellow)
+			// 召唤时没有队伍是临时建的队（本体当队长）；全部收回后队里只剩本体就解散，回到没有队伍的状态
+			// （本来就和别人组队的，还有真人队友在，队伍照常保留）
+			if p := e.party; p != nil && p.leader() == e {
+				solo := true
+				for _, m := range p.slots[1:] {
+					if m != nil {
+						solo = false
+						break
+					}
+				}
+				if solo {
+					w.leaveParty(e, false)
+				}
+			}
 			return
 		}
 		if e.fight != nil {

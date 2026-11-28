@@ -1,0 +1,103 @@
+// 羽毛传送（额外新功能，原版没有）：客户端右下角"精灵的羽毛"按钮打开传送面板（练级 / 村庄两页），
+// 点一个链接就送 WarpPanel，服务端照下面的白名单表传送。普通玩家可用（不走 GM 指令），战斗中拒绝。
+package world
+
+import (
+	"fmt"
+	"strings"
+)
+
+// warpSpot 是传送面板的一个目的地：面板上的 key（客户端发送的 target）→ 楼层与坐标。
+// 村庄的落点没有硬编码，开机时从 w.towns（GM /town2 的清单：记录点 / 长老的位置）按名字查。
+type warpSpot struct {
+	name        string // 聊天提示用
+	floor, x, y int    // town 不为空时忽略 x、y
+	town        string // w.towns 里的村庄名（前缀匹配，取第一个）
+}
+
+// warpSpots 是传送面板的全部目的地（练级页：低/中/高三个等级段；村庄页渔村排第一）。
+// 练级点的坐标都验证过可走；洞口 / 入口那一格本身常是地图传送点（mapwarp），但传送落位
+// （placeOnFloor）不触发地图传送，走出去再走回来才会进洞，所以落在入口上没问题。
+var warpSpots = map[string]warpSpot{
+	// ---- 练级：低等级（1～40）----
+	// 柯奥山小洞窟（北岛萨伊那斯 327,633 进门）1 楼入口（11001,0,43，mapwarp 落点）
+	"lv.keao": {name: "柯奥山小洞窟", floor: 11001, x: 0, y: 43},
+	// 阿布的洞窟地下１楼：萨伊那斯 (190,365) 进门的落点（10001,40,3），"刚进门口位置"，门口有护士加血
+	"lv.abu": {name: "阿布的洞窟", floor: 10001, x: 40, y: 3},
+	// 奇努伊海底通路：萨伊那斯 (666,235) 进门的落点（31401,12,2）——私服新手热门
+	"lv.haidi": {name: "奇努伊海底通路", floor: 31401, x: 12, y: 2},
+	// ---- 练级：中等级（40～80）----
+	// 五兄弟的山寨：吉鲁岛 (343,191) 进门 1 楼入口（31701,29,49）
+	"lv.wubr1": {name: "五兄弟洞窟", floor: 31701, x: 29, y: 49},
+	// 五兄弟 6 楼灰龙挂机点（35,24；6 楼 44,74 的 warp 落点不可走，直接传到挂机点）
+	"lv.wubr6": {name: "五兄弟洞窟地下6楼", floor: 31706, x: 35, y: 24},
+	// 北吉鲁矿山：吉鲁岛 (247,222) 是进门 warp 点，落在旁边一格
+	"lv.kuang": {name: "北吉鲁矿山", floor: 300, x: 248, y: 222},
+	// 吉鲁采石场：吉鲁岛 (239,98) 进门 1 楼入口（31901,0,43）
+	"lv.caishi": {name: "吉鲁采石场", floor: 31901, x: 0, y: 43},
+	// ---- 练级：高等级（80 以上、转生后）----
+	// 五十年前的波拉岛（212,309）——转生后主力点
+	"lv.bola": {name: "五十年前的波拉岛", floor: 500, x: 212, y: 309},
+	// 凯菈村附近（154,86）
+	"lv.kaila": {name: "凯菈村附近", floor: 7402, x: 154, y: 86},
+	// ---- 村庄（town 照 w.towns 的名字前缀查落点；名字以 w.towns 建出来的为准）----
+	"town.yu":     {name: "玛丽娜丝渔村", town: "玛丽娜丝渔村"},
+	"town.sam":    {name: "萨姆吉尔村", town: "萨姆吉尔村"},
+	"town.jiajia": {name: "加加村", town: "加加村"},
+	"town.kalu":   {name: "卡鲁它那村", town: "卡鲁它那村"},
+	"town.keao":   {name: "柯奥村", town: "柯奥村"},
+	"town.keerke": {name: "柯尔克村", town: "柯尔克村"},
+	"town.huote":  {name: "霍特尔村", town: "霍特尔村"},
+	"town.katan":  {name: "卡坦村", town: "卡坦村"},
+	"town.tamu":   {name: "塔姆塔姆村", town: "塔姆塔姆村"},
+	"town.duoduo": {name: "多多村", town: "多多村"},
+	"town.wulu":   {name: "乌鲁力村", town: "乌鲁力村"},
+	"town.qikaka": {name: "奇喀喀村", town: "奇喀喀村"},
+	"town.dana":   {name: "达那村", town: "达那村"},
+	"town.qinuyi": {name: "奇努伊村", town: "奇努伊村"},
+	"town.mengda": {name: "蒙达村", town: "蒙达村"},
+	"town.yidian": {name: "伊甸园", town: "伊甸园"},
+	"town.huo":    {name: "弗烈顿火城", town: "弗烈顿火城"},
+	"town.feng":   {name: "亚伊欧风城", town: "亚伊欧风城"},
+}
+
+// WarpPanel 处理传送面板的请求：target 是 warpSpots 的 key（客户端只送面板上有的），
+// 战斗中拒绝；落点照 GM /warp 的路径（placeOnFloor）传送，队员跟着队长一起传。
+func (w *World) WarpPanel(charID int, target string) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		s, ok := warpSpots[target]
+		if !ok {
+			return // 不在白名单里（面板上没有的 key）不传送
+		}
+		if e.fight != nil {
+			w.sysMsg(e, "战斗中不能传送。", colorYellow)
+			return
+		}
+		fl, x, y := s.floor, s.x, s.y
+		if s.town != "" { // 村庄：落点用记录点（w.towns，开机从记录点 NPC 的资料建）
+			i := -1
+			for k, t := range w.towns {
+				if strings.HasPrefix(t.name, s.town) {
+					i = k
+					break
+				}
+			}
+			if i < 0 {
+				w.sysMsg(e, "没有找到%s的传送点。", colorYellow)
+				return
+			}
+			fl, x, y = w.towns[i].at.Floor, w.towns[i].at.X, w.towns[i].at.Y
+		}
+		fo := w.game.Floors[fl]
+		if fo == nil || !fo.In(x, y) {
+			w.sysMsg(e, "传送点无效（%s）。", colorYellow)
+			return
+		}
+		w.placeOnFloor(e, fl, x, y, e.dir)
+		w.sysMsg(e, fmt.Sprintf("精灵的羽毛带你飞到了%s (%d,%d)。", fo.Name, x, y), colorYellow)
+	})
+}

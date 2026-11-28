@@ -12,7 +12,7 @@ import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
-import { gem, GEM_POS, AUTO_POS, PARTNER_POS } from "./gem.ts";
+import { gem, GEM_POS, AUTO_POS, PARTNER_POS, FEATHER_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
@@ -398,6 +398,9 @@ const app: App = {
     // 这时直接丢掉它，客户端就永远收不到那一场的 BattleEnd（人已在地图上，头顶 VS 残留，要等服务器
     // 超时把人请出战斗才能遇敌）。先记下来，等 finish 把画面切回 FieldScreen 后立即开打。
     let pendingBattleStart: S2CBattleStart | null = null;
+    let pendingTurn: S2CBattleTurn | null = null; // 被偷袭的开局 BattleStart 后面紧跟着第一回合的 BattleTurn（服务端直接结算）；
+                                                  // 暂存期间 BattleTurn 先到的话记下来，startBattle 开完画面补播（不然第一回合被丢、
+                                                  // turns 永远停在 0，被偷袭时菜单开不了、自动战斗卡住）
     const startBattle = (m: S2CBattleStart) => {
       if (!(screen instanceof FieldScreen) || !field) {
         pendingBattleStart = m;
@@ -455,11 +458,16 @@ const app: App = {
           if (pendingBattleStart && screen instanceof FieldScreen) {
             const m = pendingBattleStart;
             pendingBattleStart = null;
-            startBattle(m);
+            startBattle(m); // 补播暂存期间到达的第一回合（被偷袭的开局）：startBattle 内部给新战斗对象
           }
         },
       }, m);
       const b = battle;
+      if (pendingTurn) { // 补播暂存期间到达的第一回合（被偷袭的开局）：必须给刚创建的新战斗对象，给旧的等于又丢了
+        const t = pendingTurn;
+        pendingTurn = null;
+        b.onTurn(t);
+      }
       // 戰鬥畫面物件註冊 leave 鉤子，保證在任何情境下切換離開戰鬥畫面皆會重置戰鬥狀態。
       if (!quick) app.go({
         frame: (now) => { if (field) updatePalette(now, field.palette); b.frame(now); },
@@ -467,7 +475,10 @@ const app: App = {
       });
     };
     c.on("BattleStart", startBattle);
-    c.on("BattleTurn", (m) => battle?.onTurn(m));
+    c.on("BattleTurn", (m) => {
+      if (pendingBattleStart) pendingTurn = m; // 还没开打的战斗（暂存的 BattleStart）：先记下，startBattle 后补播
+      battle?.onTurn(m);
+    });
     c.on("BattleEnd", (m) => {
       const pvp = battle?.pvp ?? false;
       battle?.onEnd(m);
@@ -714,6 +725,7 @@ class FieldScreen implements Screen {
     autoEncount: () => this.autoEncount(),
     setAutoEncount: (on) => this.setAutoEncount(on),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
+    warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
     questReq: () => app.net?.send({ t: "QuestReq" }),
@@ -963,10 +975,13 @@ class FieldScreen implements Screen {
       } else ui.texts.push({ x: l.x, y: l.y - 14, text: l.text, color: l.color, align: "center" });
     }
     // 聊天栏：左下角最近几行（行数在系统 → 聊天设定里调）
-    const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 && !this.chatWnd ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 完整记录开着时不画（会叠在一起）
+    const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 聊天记录窗口开着时左下角照常显示（窗口在上方，不叠）
     lines.forEach((l, i) => ui.text(8, 548 - (lines.length - i) * 17, l.text, l.color));
-    // 完整的聊天记录（额外新功能）：翻页钮上面的钮打开，列出最近 200 行
-    if (chatLog.length > 0 && !this.chatWnd && ui.textButton(778, 473, "◆", FONT.YELLOW, "chat-all")) { this.chatWnd = true; this.chatWndScroll = 0; }
+    // 完整的聊天记录（额外新功能）：皇后写的信图标钮打开，列出最近 200 行；打开后顺便把输入行也带出来
+    if (chatLog.length > 0 && !this.chatWnd && gem.chatFrame(ui, 778, 473, "chat-all")) {
+      this.chatWnd = true; this.chatWndScroll = 0;
+      if (!this.input) this.openChatInput();
+    }
     // 右下角的恶魔宝石（额外新功能）：灰色 = 自动遇敌关、亮起 = 开，点一下切换
     if (gem.frame(ui, GEM_POS[0], GEM_POS[1], this.enc, "gem-enc") && !battle) this.setAutoEncount(!this.enc);
     if (ui.hovered("gem-enc")) ui.bottomLine = this.enc ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
@@ -976,7 +991,10 @@ class FieldScreen implements Screen {
     // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
     if (gem.autoFrame(ui, AUTO_POS[0], AUTO_POS[1], settings.autoBattle, "gem-auto")) this.menus.toggleAuto();
     if (ui.hovered("gem-auto")) ui.bottomLine = settings.autoBattle ? "自动战斗开着，点这里关闭。" : "自动攻击模式（自动战斗）：点这里开启。";
-    if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
+    // 羽毛传送（额外新功能）：强力伴侣上方，点一下打开传送面板（练级 / 村庄两页的传送链接）
+    if (gem.featherFrame(ui, FEATHER_POS[0], FEATHER_POS[1], "gem-feather")) this.menus.warp.open = !this.menus.warp.open;
+    if (ui.hovered("gem-feather")) ui.bottomLine = "精灵的羽毛：点这里打开传送面板（练级点与常用村庄）。";
+    if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录和聊天输入框。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {
       if (ui.textButton(778, 498, "▲", FONT.WHITE, "chat-up") && chatScroll < chatLog.length - settings.chatLines) chatScroll++;
@@ -987,11 +1005,14 @@ class FieldScreen implements Screen {
       if (ui.hovered("chat-reset")) ui.bottomLine = "聊天信息正常显示";
     }
     if (this.input) {
-      ui.box(4, 550, 680, 574, "rgba(0,0,0,0.55)", true);
+      ui.box(4, 550, 724, 574, "rgba(0,0,0,0.55)", true);
       // 频道：附近 → 队伍（组队时，CHAT_MODE）→ 家族（有家族时，TalkMode 3 的 /FM）→ 世界
       const inFamily = (familyStatus?.index ?? 0) > 0;
       if (ui.textButton(8, 554, { near: "[附近]", party: "[队伍]", family: "[家族]", world: "[世界]", allserv: "[星球]" }[this.channel], FONT.YELLOW, "chan")) this.cycleChannel();
       if (this.channel === "party" && !partyActive() || this.channel === "family" && !inFamily) this.channel = "near";
+      // 发送对话（额外新功能）：输入行右边的发送按钮，点了和按 Enter 一样发出去，但输入框不关（连续说话）
+      if (ui.textButton(684, 554, "发送", FONT.YELLOW, "chat-send")) this.sendChat(true);
+      if (ui.hovered("chat-send")) ui.bottomLine = "发送对话（和按 Enter 一样）。";
     }
     // 右上角：楼层名与坐标（原版的小地图位置）
     const s = f.self;
@@ -1041,11 +1062,16 @@ class FieldScreen implements Screen {
     chat,
   });
 
-  private sendChat() {
+  private sendChat(keep = false) {
     const text = this.input?.value.trim();
     if (text) {
       if (chatHistory[chatHistory.length - 1] !== text && !/^\[.*\]$/.test(text)) { chatHistory.push(text); while (chatHistory.length > 64) chatHistory.shift(); }
       app.net?.send({ t: "Chat", channel: this.channel, text, color: settings.chatColor, area: settings.voice });
+    }
+    if (keep) { // 发送按钮：发完留在原地，清空内容继续打字
+      if (this.input) this.input.el.value = "";
+      setTimeout(() => this.input?.focus(), 0); // 点画布会抢走焦点，拿回来
+      return;
     }
     this.input?.remove();
     this.input = null;

@@ -47,7 +47,9 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 	"windowman": "Windowman", "npcgen_savepoint": "SavePoint", "npcgen_timeman": "TimeMan",
 	"npcgen_shop": "ItemShop", "npcgen_limitshop": "ItemShop", "npcgen_poolitemshop": "PoolItemShop",
 	"npcgen_dengon": "Dengon", "bankman": "Bankman", "npcgen_charm": "Charm", "luckyman": "LuckyMan", "npcgen_janken": "Janken",
-	"bus": "Bus", "airplane": "Airplane", "npc_transmigration": "Transmigration"}
+	"bus": "Bus", "airplane": "Airplane", "npc_transmigration": "Transmigration",
+	"npcgen_tower": "TowerEntry", "npcgen_towerreward": "TowerReward",
+	"npcgen_upgrade": "UpgradeMan"}
 
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
@@ -99,7 +101,16 @@ func resolveArg(npcDir string, args []string) string {
 			if err != nil {
 				return ""
 			}
-			return strings.NewReplacer("\r", "", "\n", "").Replace(GBK(b))
+			// 原版 NPC_ReadArgFile：每行以 "|" 接起来。之前直接删换行，参数全挤进一段，
+			// npcArgNum（前 31 字节 + 第一个数字）就会读错（dieact 读成 entype 的值）
+			lines := strings.Split(strings.NewReplacer("\r", "", "\n", "\n").Replace(GBK(b)), "\n")
+			var segs []string
+			for _, l := range lines {
+				if l != "" {
+					segs = append(segs, l)
+				}
+			}
+			return strings.Join(segs, "|")
 		}
 	}
 	return strings.Join(args, "|")

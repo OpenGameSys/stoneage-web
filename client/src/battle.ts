@@ -153,9 +153,10 @@ class Fighter {
       if (now < this.pauseAt + this.pauseMs) now = this.pauseAt;
       else { this.actAt += this.pauseMs; this.pauseAt = 0; }
     }
-    if (this.f.sprite > 0 && this.f.sprite < 100000) {
+    if (this.f.sprite > 0 && this.f.sprite < 100000 && assets.anim(this.f.sprite) === null) {
       // 不是动画编号而是地图图号（矿石、药草、火山口等）：照原版 pattern.cpp 画那张静态图（realGetNo / realGetPos，
-      // 位移在图像资料里，ui.image 会套上）；没有动作可播，命中帧直接触发
+      // 位移在图像资料里，ui.image 会套上）；没有动作可播，命中帧直接触发。
+      // 资源包里没有这张静态图也没有回退动画时这里什么都画不出来（空气怪），anim() 的回退表管不了它
       if (this.onHit && !this.hitDone) { this.hitDone = true; this.onHit(); }
       const idx = assets.tile(this.f.sprite);
       return idx === undefined ? null : [idx, 0, 0];
@@ -376,15 +377,20 @@ export class BattleScreen {
   // ---------------- 播放 ----------------
 
   private enterStep(): Step {
+    // 进场：从画面外沿对角线走到战斗位置，播走路动画（两倍速，看着像小跑）；矿石等没有走路动作的形象自动回退成站立
     let started = false;
+    const inner: Step[] = [];
     return (now) => {
-      if (!started) { started = true; this.startAt = now; }
-      const t = Math.min(1, (now - this.startAt) / 600);
-      for (const a of this.fighters.values()) {
-        const off = (a.f.slot < 10 ? 300 : -300) * (1 - t);
-        a.x = a.homeX + off; a.y = a.homeY + off;
+      if (!started) {
+        started = true; this.startAt = now;
+        for (const a of this.fighters.values()) {
+          const [x, y] = [a.homeX + (a.f.slot < 10 ? 300 : -300), a.homeY + (a.f.slot < 10 ? 300 : -300)];
+          a.x = x; a.y = y;
+          a.walkFast = true;
+          inner.push(this.moveStep(a, () => [a.homeX, a.homeY], 600));
+        }
       }
-      return t >= 1;
+      return inner.map((m) => m(now)).every(Boolean);
     };
   }
 
@@ -1391,7 +1397,20 @@ export class BattleScreen {
       const e = assets.image(fr[0]);
       const shake = now < a.shakeUntil ? (Math.floor(now / FRAME) % 2 ? 4 : -4) : 0; // case 11：以 4 像素幅度来回抖
       ui.image(fr[0], a.x + fr[1] + shake, a.y + fr[2], undefined, true);
-      if (e) a.rect = [a.x + fr[1] + e.ox, a.y + fr[2] + e.oy, e.w, e.h];
+      // 图像或它所在的图集页没就绪（转场、显存预算把页释放了又重拉）时 ui.image 会静默不画：
+      // 画"？"占位，不然就是能打能挨打却看不见的"空气怪"，也没有热区可以点选目标
+      if (e) {
+        a.rect = [a.x + fr[1] + e.ox, a.y + fr[2] + e.oy, e.w, e.h];
+        if (assets.page(e.set, e.page) === null && !a.dead) {
+          a.rect = [a.x - 30, a.y - 84, 60, 88];
+          ui.box(a.x - 30, a.y - 84, a.x + 30, a.y + 4, "rgba(255,255,255,0.35)", false);
+          ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 48), text: "？", color: FONT.GRAY, align: "center" });
+        }
+      } else if (!a.dead) {
+        a.rect = [a.x - 30, a.y - 84, 60, 88];
+        ui.box(a.x - 30, a.y - 84, a.x + 30, a.y + 4, "rgba(255,255,255,0.35)", false);
+        ui.texts.push({ x: Math.round(a.x), y: Math.round(a.y - 48), text: "？", color: FONT.GRAY, align: "center" });
+      }
       // 倒地后的星星（set_piyo_loop）：3 颗 SPR_star 绕着头顶转，椭圆 ±24 × ±10，一圈 60 帧，相位各差 1/3
       if (a.stars && e) {
         const cx = a.x, cy = a.y + fr[2] + e.oy, t = Math.floor(now / FRAME);

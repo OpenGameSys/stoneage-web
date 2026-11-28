@@ -7,7 +7,7 @@ db: bin/saserver.db       # SQLite 数据库（账号、角色、家族……）
 assets: assets            # 从原客户端导出的资源（tools/asset-export）
 client: client            # 客户端页面（index.html 与 node client/build.mjs 产生的 dist/）
 origins: []               # 额外允许连 WebSocket 的页面来源，例如 [https://example.com]；默认只允许同源
-gms: [gznofeng, cdptest, ghostla, kena5201]           # GM 的账号名（登录用的账号，可以多个，例如 [admin, tester1]）：系统窗口多一个"GM 指令"选单，别人看不到也用不了
+gms: [gznofeng, cdptest, ghostla, kena5201, tower01]           # GM 的账号名（登录用的账号，可以多个，例如 [admin, tester1]）：系统窗口多一个"GM 指令"选单，别人看不到也用不了
 
 # 大区与线路：每条线路是一个独立的世界，账号与角色共用，家族所有线路共用
 groups:
@@ -20,7 +20,7 @@ maxChars: 2               # 每个账号的角色位（原版 2，最多 8）
 
 # 游戏规则（没写的项目用原版的值；时间以秒为单位）
 rules:
-  expRate: 5              # 战斗经验倍率
+  expRate: 10             # 战斗经验倍率
   shareExp: true          # 经验共享：我方整队（人物、出战宠物、复制体，各含自己的宠物）打倒的敌人都算自己的，各自按自己的等级折算拿一份；false 是原版的谁打倒谁拿
   dropRate: 1             # 战利品机率倍率
   walkSpeed: 3            # 走路速度倍数（0.25..16，1 是原版）

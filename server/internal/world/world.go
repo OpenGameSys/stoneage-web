@@ -39,7 +39,7 @@ const (
 	// stayEncountInterval 是原地遇敌的节拍（CHAR_BattleStayLoop，原版 2.5 秒；这里 8 秒，
 	// 要给战斗结果窗口留够时间——太密的话结果窗口刚弹出来就被下一场战斗盖掉，看不到经验）
 	stayEncountInterval = 8 * time.Second
-	npcIDBase       = 1_000_000
+	npcIDBase           = 1_000_000
 )
 
 // Client 是世界向一个在线玩家发送消息的出口（由网络层实现）。
@@ -87,6 +87,7 @@ type entity struct {
 	questDirty       bool         // 任务旗标改过、任务日志还没重送（quest.go）
 	questSig         string       // 上次送出的任务日志签名（道具栏变动后比对，quest.go refreshQuests）
 	muteUntil        time.Time    // GM 的 /mute：这之前不能说话（不存档）
+	towerWon         bool         // 楼层挑战打赢了 5F 最终守卫（tower.go）：领奖资格，领完或下线消失（不存档）
 	mind             int          // 留在头上的心情图示（CHAR_MIND_NUM：睡觉 / 咖啡 / 强调）
 	worldSentAt      time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens       float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
@@ -133,7 +134,7 @@ type World struct {
 	rnd        *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
-	partnerSeq       int // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
+	partnerSeq       int  // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
 	partyWarping     bool // 正在把队员跟着队长传送
 	remoteWindow     bool // 正在发远程接任务的 NPC 窗口（QuestTake）：exchangeReply 不检查与 NPC 的距离
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
@@ -503,7 +504,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		w.broadcastMove(e)
 		w.partyFollow(e, ox, oy)
 		w.petFollowStep(e) // 溜着的宠物跟上来
-		e.stay = false // 走一步就不再原地遇敌（clearStayEncount）
+		e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
 		w.rollEncounter(e)
 	})
 }
@@ -699,6 +700,10 @@ func (w *World) Talk(charID, npcID int) {
 			}
 			w.face(p, n)
 			w.npcEnemyTalk(p, n)
+		case "TowerEntry", "TowerReward":
+			w.towerTalk(p, n, n.npc.Function)
+		case "UpgradeMan":
+			w.upgradeTalk(p, n)
 		case "Quiz":
 			if dist > 2 {
 				return

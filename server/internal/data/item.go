@@ -126,7 +126,7 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
 			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58),
-			MagicID2: num(c[61], -1), MagicMP2: v(62),
+			MagicID2: num(c[61], -1), MagicMP2: v(63),
 			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}

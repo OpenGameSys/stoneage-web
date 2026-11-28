@@ -21,6 +21,7 @@ import type { Field } from "./field.ts";
 import type { Assets } from "./assets.ts";
 import { AiWindow } from "./aisetting.ts";
 import { GmWindow } from "./gm.ts";
+import { WarpWindow } from "./warpwnd.ts";
 import { QuestWindow } from "./quests.ts";
 import { album } from "./album.ts";
 
@@ -123,6 +124,7 @@ export interface MenuHost {
   currentBgm(): number;                         // 正在播的背景音乐编号（节奏设定用）
   uiSe(no: number): void;                       // 界面音效（这一帧就不再放点击声 217）
   gmSend(text: string): void;                   // GM 指令（GmCommand，只有 GM 有选单）
+  warpTo(target: string): void;                 // 羽毛传送（WarpPanel，服务端的白名单 key）
   gmList(kind: string): void;                   // GM 窗口的清单（GmListReq）
   gmDetail(kind: string, id: number): void;     // 清单里一项的详情（GmDetailReq）
   questReq(): void;                             // 任务日志（QuestReq，打开任务窗口时要一次）
@@ -169,6 +171,7 @@ export class Menus {
   readonly ai: AiWindow;
   readonly petWnd: PetWindow;
   readonly gm: GmWindow;
+  readonly warp: WarpWindow;
   readonly quests: QuestWindow;
   readonly mapWnd: MapWindow;
   readonly vendor: VendorWindow;
@@ -196,6 +199,10 @@ export class Menus {
     this.gm = new GmWindow({
       ui, canvas: host.canvas, send: (t) => host.gmSend(t), list: (k) => host.gmList(k), detail: (k, id) => host.gmDetail(k, id), place: () => host.place(),
       status: () => host.status, pets: () => (this.pets?.pets ?? []).filter((p) => p.slot >= 0 && p.slot < 5).sort((a, b) => a.slot - b.slot),
+    });
+    // 羽毛传送（额外新功能）：练级 / 村庄两页的传送链接，点一个送 WarpPanel
+    this.warp = new WarpWindow({
+      ui, send: (target) => host.warpTo(target), chat: (t) => host.chat(t, FONT.YELLOW), esc: () => host.esc(),
     });
     this.mapWnd = new MapWindow({ ui, assets: host.assets, root: host.root, field: () => host.field(), walkTo: (x, y) => { const f = host.field(); if (f) f.target = [x, y]; } });
     this.vendor = new VendorWindow({
@@ -236,13 +243,13 @@ export class Menus {
   /** 有窗口开着（CheckMenuFlag 等：这时画面上方的按钮不画） */
   windowOpen(): boolean {
     return this.statusOpen || this.mapOpen || this.systemOpen || this.petWnd.open || this.items.open || album.open
-      || this.actions.open || this.trade.open || this.ai.open || this.mail.open || this.family.open || this.gm.open || this.quests.open || this.vendor.open;
+      || this.actions.open || this.trade.open || this.ai.open || this.mail.open || this.family.open || this.gm.open || this.quests.open || this.vendor.open || this.warp.open;
   }
 
   /** 开着几个窗口（主程序按它的增减放开窗口 202 / 关窗口 203 的声音） */
   openCount(): number {
     return [this.statusOpen, this.mapOpen, this.systemOpen, this.petWnd.open, this.items.open, album.open, this.actions.open,
-      this.trade.open, this.ai.open, this.mail.open, this.family.open, this.gm.open, this.quests.open, this.vendor.open].filter(Boolean).length;
+      this.trade.open, this.ai.open, this.mail.open, this.family.open, this.gm.open, this.quests.open, this.vendor.open, this.warp.open].filter(Boolean).length;
   }
 
   // 原版 menu.cpp：打开道具窗口时关掉地图（MenuToggleFlag &= ~JOY_CTRL_M），打开地图时关掉道具窗口（&= ~JOY_CTRL_I）
@@ -261,7 +268,7 @@ export class Menus {
   toggleSystem() { const open = !this.systemOpen; if (open) this.closeOthers(); this.systemOpen = open; this.go("main"); }
 
   /** 离开地图画面（进战斗、登出）：拿掉宠物改名的 DOM 输入框 */
-  leave() { this.petWnd.leave(); this.gm.leave(); this.vendor.close(false); this.removeAccountBoxes(); }
+  leave() { this.petWnd.leave(); this.gm.leave(); this.vendor.close(false); this.removeAccountBoxes(); this.warp.close(); }
 
   /** 战斗胜利后的结果窗口（menu.cpp BattleResultWndFlag），RESULT_WND_CLOSE_TIME 300 帧后自动关闭 */
   showResult(name: string, exp: number, lvUp: boolean, items: string[], pets: ResultPet[] = []) {
@@ -297,6 +304,12 @@ export class Menus {
       return;
     }
 
+    // 羽毛传送面板开着时只画它（同 GM 窗口，免得叠到别的窗口上）
+    if (this.warp.open) {
+      this.warp.frame(this.rects);
+      return;
+    }
+
     if (this.result) this.resultWindow();
     if (this.duel) this.duelWindow();
     if (this.statusOpen) this.statusWindow();
@@ -312,6 +325,7 @@ export class Menus {
     this.quests.frame(this.rects, this.host.esc());
     this.vendor.frame(this.rects, this.host.esc());
     this.gm.frame(this.rects, this.host.esc());
+    this.warp.frame(this.rects);
   }
 
   /** Ctrl+E / 任务栏的邮件：只留下道具与地图窗口 */
@@ -656,8 +670,10 @@ export class Menus {
     }
     if (this.ui.hovered("sys-exp")) this.ui.bottomLine = "打完一场后要不要在聊天栏写得到的经验与物品。";
     y2 += 34;
+    // 羽毛传送（额外新功能）：练级 / 村庄的传送面板
+    if (this.item(x + 140, y2, "    羽毛传送    ", "sys-warp", FONT.YELLOW)) { this.systemOpen = false; this.warp.open = true; }
     // GM 指令：只有服务端发了 GM 选单（config.yaml 的 gms）才有
-    if (this.gm.enabled && this.item(x + 140, y2, "    GM 指令    ", "sys-gm", FONT.YELLOW)) { this.systemOpen = false; this.gm.show(); }
+    if (this.gm.enabled && this.item(x + 140, y2 + 34, "    GM 指令    ", "sys-gm", FONT.YELLOW)) { this.systemOpen = false; this.gm.show(); }
 
     if (this.item(x + 70, y, "    关    闭    ", "sys-close", FONT.AQUA)) this.systemOpen = false;
   }

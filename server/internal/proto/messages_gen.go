@@ -680,6 +680,12 @@ type ClonePartner struct {
 
 func (*ClonePartner) MsgType() string { return "ClonePartner" }
 
+type WarpPanel struct {
+	Target string `json:"target,omitempty"`
+}
+
+func (*WarpPanel) MsgType() string { return "WarpPanel" }
+
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
 }
@@ -1339,6 +1345,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Logout{}
 	case "ClonePartner":
 		m = &ClonePartner{}
+	case "WarpPanel":
+		m = &WarpPanel{}
 	default:
 		return nil, fmt.Errorf("未知消息类型 %q", head.T)
 	}

@@ -39,7 +39,7 @@ type npcWindow struct {
 	kind        string
 	buttons     int
 	cost, event int
-	remote      bool // 远程接任务的窗口（QuestTake）：回传不检查与 NPC 的距离
+	remote      bool  // 远程接任务的窗口（QuestTake）：回传不检查与 NPC 的距离
 	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
 }
@@ -109,6 +109,10 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			w.exchangeReply(p, n, win, button, data)
 		case "NPCEnemy":
 			w.npcEnemyReply(p, n, win, button, data)
+		case "TowerEntry", "TowerReward":
+			w.towerReply(p, n, win, button)
+		case "UpgradeMan":
+			w.upgradeReply(p, n, win, button, data)
 		case "Quiz":
 			w.quizReply(p, n, win, button, data)
 		case "ItemchangeMan":

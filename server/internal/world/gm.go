@@ -648,9 +648,15 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		case lv <= p.Level:
 			reply("%s 已经 %d 级了（只能往上升）", p.displayName(), p.Level)
 		default:
+			// 宠物有自己的等级上限（LIMITLEVEL）：目标比它高就只升到上限，不然外层循环升不动、永远出不去（会把世界协程卡死）
+			upTo := min(lv, petMaxLevel(p))
 			ups := 0
-			for p.Level < lv && w.game.Battle.NextLevelExp(p.Level) > 0 {
-				ups += w.petGainExp(e, p, max(0, w.game.Battle.NextLevelExp(p.Level)-p.Exp))
+			for p.Level < upTo && w.game.Battle.NextLevelExp(p.Level) > 0 {
+				got := w.petGainExp(e, p, max(0, w.game.Battle.NextLevelExp(p.Level)-p.Exp))
+				if got == 0 { // 兜底：一轮下来一级都没升就停，别转死循环
+					break
+				}
+				ups += got
 			}
 			w.petsChanged(e)
 			reply("%s 升了 %d 级，现在 %d 级", p.displayName(), ups, p.Level)

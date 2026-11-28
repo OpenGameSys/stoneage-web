@@ -1,0 +1,10 @@
+entype:2
+dieact:1
+towerclear:1
+warpfl:40005
+warpx:8
+warpy:3
+statrate:25
+enemylev:145
+startmsg:最终守卫出现了，做好觉悟吧！
+enemyno:5483,5484,5485,5486,5487,564,565,566

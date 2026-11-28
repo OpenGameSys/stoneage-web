@@ -11,3 +11,16 @@ graphicname=16018
 name=福利商店
 enemy=npcgen_shop|file:add80/custom/shop_free
 }
+
+# 换礼商（渔村 70,71）：合成装备升级，5 件本级换 1 个下一级宝箱
+{
+floorid=2000
+borncorner=70,71,70,71
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=换礼商
+enemy=npcgen_upgrade|
+}

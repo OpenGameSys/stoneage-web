@@ -82,7 +82,8 @@ export class LoginScreen implements Screen {
     // 上次的账号带着密码就不用再输：回车直接进（自动重连进行中不自动登录，重连循环自己会走完整序列）
     setTimeout(() => {
       if (this.app.reconnecting ?? false) { this.pass.focus(); return; }
-      (this.id.value && this.passMd5 ? this.submit("Login", true) : this.id.value ? this.pass : this.id).focus();
+      if (this.id.value && this.passMd5) { this.submit("Login", true); return; } // submit 是 async（返回 Promise），不能挂在三元的 .focus() 链里
+      (this.id.value ? this.pass : this.id).focus();
     }, 0);
   }
 
