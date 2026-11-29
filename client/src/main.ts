@@ -12,7 +12,7 @@ import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
-import { gem, GEM_POS, AUTO_POS, PARTNER_POS, FEATHER_POS } from "./gem.ts";
+import { gem, GEM_POS, AUTO_POS, PARTNER_POS, FEATHER_POS, SHOP_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
@@ -726,6 +726,7 @@ class FieldScreen implements Screen {
     setAutoEncount: (on) => this.setAutoEncount(on),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
+    mallBuy: (item) => app.net?.send({ t: "MallBuy", item, count: 1 }),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
     questReq: () => app.net?.send({ t: "QuestReq" }),
@@ -994,6 +995,9 @@ class FieldScreen implements Screen {
     // 羽毛传送（额外新功能）：强力伴侣上方，点一下打开传送面板（练级 / 村庄两页的传送链接）
     if (gem.featherFrame(ui, FEATHER_POS[0], FEATHER_POS[1], "gem-feather")) this.menus.warp.open = !this.menus.warp.open;
     if (ui.hovered("gem-feather")) ui.bottomLine = "精灵的羽毛：点这里打开传送面板（练级点与常用村庄）。";
+    // 商城（额外新功能）：羽毛传送上方，点一下打开商城窗口（石币商城 / 积分商城两页）
+    if (gem.shopFrame(ui, SHOP_POS[0], SHOP_POS[1], "gem-shop")) this.menus.mall.toggle();
+    if (ui.hovered("gem-shop")) ui.bottomLine = "商城：点这里打开石币商城与积分商城。";
     if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录和聊天输入框。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {

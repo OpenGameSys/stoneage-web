@@ -1429,6 +1429,16 @@
     "target",
     "string"
    ]
+  ],
+  "MallBuy": [
+   [
+    "item",
+    "int"
+   ],
+   [
+    "count",
+    "int"
+   ]
   ]
  },
  "s2c": {

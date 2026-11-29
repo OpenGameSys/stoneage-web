@@ -544,6 +544,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.ClonePartner(id)
 	case *proto.WarpPanel:
 		w.WarpPanel(id, m.Target)
+	case *proto.MallBuy:
+		w.MallBuy(id, m.Item, m.Count)
 	case *proto.CardExchange:
 		w.CardExchange(id)
 	case *proto.CardDelete:

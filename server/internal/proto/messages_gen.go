@@ -686,6 +686,13 @@ type WarpPanel struct {
 
 func (*WarpPanel) MsgType() string { return "WarpPanel" }
 
+type MallBuy struct {
+	Item  int `json:"item,omitempty"`
+	Count int `json:"count,omitempty"`
+}
+
+func (*MallBuy) MsgType() string { return "MallBuy" }
+
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
 }
@@ -1347,6 +1354,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &ClonePartner{}
 	case "WarpPanel":
 		m = &WarpPanel{}
+	case "MallBuy":
+		m = &MallBuy{}
 	default:
 		return nil, fmt.Errorf("未知消息类型 %q", head.T)
 	}

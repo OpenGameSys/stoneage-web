@@ -1,0 +1,87 @@
+// 商城窗口（额外新功能，原版没有）：右下角的商城按钮打开，仿羽毛传送面板的样式。
+// 上面一排两个 tab：石币商城（默认，0 石币领豪华船生鱼片）、积分商城（暂未开放，先占位）。
+// 点"购买"送 MallBuy（服务端按白名单发货、扣石币），Esc / 关闭钮收起。
+import { FONT, measure, type Ui } from "./ui.ts";
+
+export interface MallHost {
+  ui: Ui;
+  gold(): number;                  // 身上的石币
+  buy(item: number): void;         // MallBuy（服务端按白名单发货）
+  chat(text: string): void;        // 本地的提示（服务端也会回一句）
+  esc(): boolean;                  // Esc 按着（关窗口）
+}
+
+const COIN_TAB = "石币商城";
+const POINT_TAB = "积分商城";
+
+// 石币商城的商品清单：[道具号（服务端 mallGoods 的）, 显示名, 价格文字]
+const COIN_GOODS: [number, string, string][] = [
+  [12808, "豪华船生鱼片", "0 石币"],
+];
+
+const W = 5, H = 6; // 320×288
+const ROW = 20;
+
+export class MallWindow {
+  open = false;
+  private tab = COIN_TAB;
+  private host: MallHost;
+
+  constructor(host: MallHost) { this.host = host; }
+
+  toggle() { this.open = !this.open; if (this.open) this.tab = COIN_TAB; }
+
+  close() { this.open = false; }
+
+  /** 别的窗口的 DOM 输入框没有；打开时照羽毛面板把整个窗口的范围报给 rects */
+  frame(rects: [number, number, number, number][]) {
+    if (!this.open) return;
+    const ui = this.host.ui;
+    if (this.host.esc()) { this.close(); return; }
+    const x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
+    ui.window(x, y, W, H, "mall-wnd");
+    rects.push([x, y, x + W * 64, y + H * 48]);
+    ui.text(x + W * 32 - 32, y + 16, "商城", FONT.YELLOW);
+    // 分类
+    let tx = x + 28;
+    for (const g of [COIN_TAB, POINT_TAB]) {
+      const on = g === this.tab;
+      if (ui.text(tx, y + 44, g, on ? FONT.YELLOW : FONT.AQUA, `mall-g-${g}`) && !on) {
+        this.tab = g;
+        return;
+      }
+      if (on) ui.box(tx - 4, y + 60, tx + measure(g) + 4, y + 62, "#ffd84a", true);
+      tx += measure(g) + 24;
+    }
+    ui.box(x + 24, y + 66, x + W * 64 - 24, y + 67, "rgba(255,255,255,0.25)", true);
+    if (this.tab === POINT_TAB) this.pointFrame(x, y);
+    else this.coinFrame(x, y);
+    if (ui.text(x + W * 32 - 28, y + H * 48 - 36, "关　闭", FONT.AQUA, "mall-close")) this.close();
+  }
+
+  /** 石币商城页：商品清单（名字 + 价格），点"购买"发货；下面标注身上的石币 */
+  private coinFrame(x: number, y: number) {
+    const ui = this.host.ui;
+    ui.text(x + 28, y + 76, `身上的石币：${this.host.gold()}`, FONT.GRAY);
+    let ly = y + 102;
+    for (const [item, name, price] of COIN_GOODS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name);
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
+      ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
+      ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`);
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
+      ly += ROW;
+    }
+  }
+
+  /** 积分商城页：暂未开放，先占位 */
+  private pointFrame(x: number, y: number) {
+    this.host.ui.text(x + 28, y + 102, "积分商城暂未开放，敬请期待。", FONT.GRAY);
+  }
+
+  /** 购买：发给服务端（战斗中服务端会拒绝），提示一下（窗口不收起，可以继续买） */
+  private buy(item: number, name: string) {
+    this.host.chat(`购买${name}…`, FONT.YELLOW);
+    this.host.buy(item);
+  }
+}
