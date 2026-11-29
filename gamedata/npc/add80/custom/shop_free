@@ -12,5 +12,5 @@ buy_msg:买,购买,感谢您,kau,buy,menu,谢谢,买东西
 sell_msg:卖东西,卖,sell,uru
 other_msg:福利商店
 hint_msg:福利商店，东西免费拿。
-ItemList:24140,24146,32778,32804
+ItemList:24140,24146,32778,32804,20176,32805,32807,32808,32809
 LimitItemNo:24140

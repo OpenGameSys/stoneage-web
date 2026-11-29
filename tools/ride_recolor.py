@@ -23,13 +23,40 @@ pal_im = Image.open(A+'/palettes.png').convert('RGB')
 pal = [pal_im.getpixel((i,0)) for i in range(256)]
 
 def black_map(idx):
-    if 24 <= idx <= 29:   v = 150 - (idx-24)*8
-    elif 30 <= idx <= 37: v = 95 - (idx-30)*7
-    elif 222 <= idx <= 227: v = 85 - (idx-222)*9
+    # 只染金宝真正的主色段 224-233（金宝身上 96% 的红）。24-37 / 234-239 原来也染，
+    # 但那些段金宝几乎不用（每帧合计 <60 像素），反而是人物衣物在用（人物1 的红帽红衣约 900 像素）——
+    # 染了会把人物衣物一起变黑（"错位"），所以保留原色。
+    if 224 <= idx <= 227: v = 85 - (idx-224)*9
     elif 228 <= idx <= 233: v = 35 - (idx-228)*4
-    elif 234 <= idx <= 239: v = 80 - (idx-234)*6
     else: return None
     return (max(10,v),)*3
+
+# 人物衣物也用 224-233 段（骑白虎合绘里同人物也大面积出现这些下标），光靠下标区分不了金宝和人物。
+# 加空间掩膜：目标下标的连通块 ≥150 像素（金宝的大团）或 y ≥ 0.62×tile 高（金宝的身体区）才染，
+# 其余（人物的红帽、红衣碎块）保留原色。
+from collections import deque
+def paint_mask(idx_img):
+    mask = (idx_img >= 224) & (idx_img <= 233)
+    if not mask.any():
+        return mask
+    H, W = mask.shape
+    lab = np.zeros((H, W), int); cur = 0; sizes = [0]
+    for y in range(H):
+        for x in range(W):
+            if mask[y, x] and lab[y, x] == 0:
+                cur += 1; q = deque([(y, x)]); lab[y, x] = cur; s = 0
+                while q:
+                    cy, cx = q.popleft(); s += 1
+                    for dy, dx in ((1,0),(-1,0),(0,1),(0,-1)):
+                        ny, nx = cy+dy, cx+dx
+                        if 0 <= ny < H and 0 <= nx < W and mask[ny, nx] and lab[ny, nx] == 0:
+                            lab[ny, nx] = cur; q.append((ny, nx))
+                sizes.append(s)
+    big = np.zeros((H, W), bool)
+    for k, s in enumerate(sizes):
+        if k and s >= 150:
+            big |= lab == k
+    return big | (mask & (np.arange(H)[:, None] >= 0.62 * H))
 
 pgcache={}
 def frame_rgba(id):
@@ -42,15 +69,19 @@ def frame_rgba(id):
     if e['set']==0:
         arr = np.array(tile)
         r = arr[:,:,0]
+        paint = paint_mask(r)  # 金宝空间掩膜：掩膜内的目标下标染黑，掩膜外（人物衣物）保留
+        black = {}
         out = np.zeros((arr.shape[0], arr.shape[1], 4), dtype=np.uint8)
-        lut = {}
         for yy in range(arr.shape[0]):
             for xx in range(arr.shape[1]):
                 idx = int(r[yy,xx])
                 if idx == 0: continue
-                if idx not in lut:
-                    lut[idx] = black_map(idx) or pal[idx]
-                out[yy,xx,:3] = lut[idx]
+                if paint[yy,xx]:
+                    if idx not in black:
+                        black[idx] = black_map(idx) or tuple(int(v) for v in pal[idx])
+                    out[yy,xx,:3] = black[idx]
+                else:
+                    out[yy,xx,:3] = pal[idx]
                 out[yy,xx,3] = 255
         tile = Image.fromarray(out)
     return tile, e

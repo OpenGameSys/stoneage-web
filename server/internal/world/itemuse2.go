@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -50,6 +51,8 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.sysMsg(e, "你感受到自己的能力被提升了。", colorWhite)
 		w.useUp(e, slot)
 		w.itemsChanged(e)
+	case "ITEM_TransReset5":
+		w.useTransReset5(e, slot, def)
 	case "ITEM_useNoenemy":
 		e.noenemy = 6 // setNoenemy：重设为 6（每分钟减一），不累加
 		w.sysMsg(e, "你感受到周边的杀气消失了。", colorWhite)
@@ -70,6 +73,12 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.redSocksNew(e, slot, def)
 	case "ITEM_usePetBox": // 额外新功能（MM宝箱）：用掉后得到一只敌人等级范围内的宠物（argument: 敌人编号）
 		w.petBox(e, slot, def)
+	case "ITEM_useFrogPetBox": // 额外新功能（里昂蛙骑宠宝箱）：给 1 级里昂蛙 + 里昂蛙骑宠证（argument: 敌人编号）
+		w.frogPetBox(e, slot, def)
+	case "ITEM_useOtherEditBase": // 灵项链（19629..19632 极品 / 19672..19687 变异）：喂给宠物，按道具的修改值提升它的成长率
+		// （ITEM_useOtherEditBase：MODIFY_ATK/DEF/QUICK/HP 加到 CHAR_ALLOCPOINT 的腕 / 耐 / 敏 / 体）。
+		// 成长总和的上限 150 与转宠公式（petTransAns 的 total1）对齐；项链转宠时会被精灵王收走。
+		w.useOtherEditBase(e, slot, def, pet)
 	case "ITEM_NewbieRideGift":
 		w.newbieRideGift(e, slot)
 	case "ITEM_useRenameItem":
@@ -234,6 +243,7 @@ func (w *World) petBox(e *entity, slot int, def *data.ItemDef) {
 		return
 	}
 	pet := w.petFromEnemy(en)
+	pet.Owner = e.char.ID // 宝箱开出来的 MM 要记到开箱人名下：宠物转生查 Owner（transTalk 的"并不是你的啊"）
 	// 最极品：ALLOCPOINT 照满随机的上限重算（原版每项 ±2、再随机 +10；这里全取 +2、10 点按 3/3/2/2 分），
 	// 初始三维按同样的满配 grow 重算，档次最高档 5（petLevelUp 用 5.5..6.0 倍率）
 	base := w.game.Battle.Temps[en.TempNo].Base
@@ -253,6 +263,48 @@ func (w *World) petBox(e *entity, slot int, def *data.ItemDef) {
 	w.petsChanged(e)
 	w.itemsChanged(e) // 宝箱已用掉：道具栏要发给客户端并存档（漏了的话客户端还看到箱子）
 	w.sysMsg(e, fmt.Sprintf("从宝箱里跳出了一只%s（Lv%d，极品成长）！", pet.Name, pet.Level), colorYellow)
+}
+
+// frogPetBox 是 ITEM_useFrogPetBox（额外新功能，里昂蛙骑宠宝箱）：argument 是"敌人编号[|证书道具ID]"，
+// 用掉后得到一只 1 级宠物和一张骑宠证（argument 只写敌人编号时给里昂蛙骑宠证 32806，RIDE_PET25；
+// 写两个参数时（白金飞骑宠套装宝箱 32809）给第二参数指定的证书）。
+// 宠物与道具任一处放不下都不用掉（petBox 的极品成长做法）。
+func (w *World) frogPetBox(e *entity, slot int, def *data.ItemDef) {
+	arg := strings.Split(def.Argument, "|")
+	en := w.game.Battle.Enemies[data.Atoi(arg[0])]
+	if en == nil || w.game.Battle.Temps[en.TempNo] == nil {
+		w.sysMsg(e, "宝箱坏了，什么也没有。", colorWhite)
+		return
+	}
+	// 骑宠证放不下先退出（宠物不生成，宝箱不用掉）；证书 ID 可由第二个参数指定，默认里昂蛙骑宠证
+	certID := 32806
+	if len(arg) > 1 {
+		certID = data.Atoi(arg[1])
+	}
+	cert := w.game.Items[certID]
+	free := -1
+	for i := data.EquipSlots; i < data.ItemSlots; i++ { // 证书要放背包（格 9 起），装备格不放
+		if e.inv[i] == nil {
+			free = i
+			break
+		}
+	}
+	if free < 0 {
+		w.sysMsg(e, "道具栏的空位不够！", colorYellow)
+		return
+	}
+	pet := w.petFromEnemy(en)
+	pet.Owner = e.char.ID // 开出来的 MM 要记到开箱人名下（transTalk 查 Owner）
+	pet.VariableAI = battle.MaxVariableAI // 宝箱开的宠直接忠诚满 100（新人买了就能骑，不用再喂忠诚）
+	if w.addPet(e, pet) < 0 {
+		w.sysMsg(e, "宠物栏的空位不够！", colorYellow)
+		return
+	}
+	w.useUp(e, slot) // 先扣宝箱（道具栏腾出了正好一格）
+	e.inv[free] = w.newItem(cert)
+	w.itemsChanged(e)
+	w.petsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("获得一只%s（Lv%d）和【%s】！", pet.Name, pet.Level, cert.Name), colorYellow)
 }
 
 // giveGift：礼物（ITEM_makeItemAndRegist + CHAR_addItemSpecificItemIndex）；放不下时袜子照样没了。
@@ -316,4 +368,85 @@ func (w *World) newbieRideGift(e *entity, slot int) {
 	w.useUp(e, slot)
 	w.petsChanged(e)
 	w.itemsChanged(e)
+}
+
+// useTransReset5 是五转石头（ITEM_TransReset5）：已经 5 转的人用后回到 1 级 0 经验，四项基本状态清 0，
+// 可分配点数固定给 175（不清任务旗标、不动转生次数）。不足 5 转时不用掉。
+func (w *World) useTransReset5(e *entity, slot int, def *data.ItemDef) {
+	const points = 175
+	c := &e.char
+	if c.Trans < 5 {
+		w.sysMsg(e, fmt.Sprintf("只有%d转的人物才能使用%s。", transMax-1, def.Name), colorYellow)
+		w.itemsChanged(e)
+		return
+	}
+	if e.fight != nil {
+		w.sysMsg(e, "战斗中不能使用。", colorYellow)
+		return
+	}
+	if p := e.pets; p.Ride >= 0 {
+		w.dismount(e)
+	}
+	if e.metamo != nil {
+		w.metamo(e, nil, 0)
+	}
+	c.Level, c.Exp = 1, 0
+	c.Vital, c.Str, c.Tgh, c.Dex = 0, 0, 0, 0
+	c.Points = points
+	c.HP = -1 // 满血（下次取数值时按 1 级算）
+	w.sysMsg(e, fmt.Sprintf("%s的力量涌遍全身，你回到了1级，获得%d点可分配点数！", def.Name, points), colorYellow)
+	w.useUp(e, slot)
+	w.sendStatus(e)
+	w.itemsChanged(e)
+	w.saveProgress(e)
+}
+
+// useOtherEditBase 是 ITEM_useOtherEditBase（灵项链喂宠物）：道具的 MODIFY_ATK / DEF / QUICK / HP 各加到宠物
+// CHAR_ALLOCPOINT 的腕 / 耐 / 敏 / 体成长上（每条极品项链 +2）。成长总和最多 150（转宠公式 petTransAns 的
+// total1 上限，玛蕾菲雅初始 100，喂满要 25 条）；满了再喂不消耗。用的对象必须是宠物。
+func (w *World) useOtherEditBase(e *entity, slot int, def *data.ItemDef, pet *Pet) {
+	if pet == nil {
+		w.sysMsg(e, "这条项链要给宠物吃才有用喔。", colorYellow)
+		return
+	}
+	// 修改值取 min|max|（道具实际效果取两端的较小值；极品项链两栏都是 2）
+	const allocMax = 150
+	add := [4]int{}
+	for i, k := range []int{data.ModHP, data.ModAtk, data.ModDef, data.ModQuick} { // 体 / 腕 / 耐 / 敏（与 Alloc 下标对齐）
+		lo, hi := def.Mods[k][0], def.Mods[k][1]
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		v := min(abs(lo), abs(hi))
+		if lo < 0 && hi < 0 || lo < 0 {
+			v = -v
+		}
+		add[i] = v
+	}
+	if add == [4]int{} {
+		w.sysMsg(e, "什麽也没有发生。", colorWhite)
+		return
+	}
+	sum := func() int { return pet.Alloc[0] + pet.Alloc[1] + pet.Alloc[2] + pet.Alloc[3] }
+	if add[0]+add[1]+add[2]+add[3] > 0 && sum() >= allocMax {
+		w.sysMsg(e, pet.displayName()+"的成长已经到顶了（"+fmt.Sprint(allocMax)+"），不用再喂了。", colorYellow)
+		return
+	}
+	// 逐项加，总和超过 150 的部分截掉
+	for i := range add {
+		if add[i] <= 0 {
+			continue
+		}
+		n := min(add[i], allocMax-sum())
+		if n <= 0 {
+			break
+		}
+		pet.Alloc[i] += n
+		add[i] = n
+	}
+	w.sysMsg(e, fmt.Sprintf("%s 吃下%s，成长提升了！（体%d 腕%d 耐%d 敏%d，成长总和 %d/%d）",
+		pet.displayName(), def.Name, add[0], add[1], add[2], add[3], sum(), allocMax), colorYellow)
+	w.useUp(e, slot)
+	w.petsChanged(e)
+	w.itemsChanged(e) // 项链吃掉了：道具栏要发给客户端（漏了的话客户端还看到项链）
 }
