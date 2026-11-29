@@ -30,18 +30,18 @@ pal = [pal_im.getpixel((i,0)) for i in range(256)]
 def black_map(idx):
     # 主黄段 → 白色渐变（v4：整体更白，明暗差收窄到 255→210，暗部不再发灰）。
     # 暗黄只在模板膨胀 1px 的环带内染（朵拉阴影紧贴黄身），人物身体只损失贴背 1px 轮廓。
-    if idx == 209: v = 255
-    elif idx == 210: v = 254
-    elif idx == 211: v = 253
-    elif idx == 212: v = 250
-    elif idx == 213: v = 245
-    elif idx == 214: v = 238
-    elif idx == 215: v = 224
-    elif idx == 216: v = 210
+    if idx == 209: v = 246
+    elif idx == 210: v = 242
+    elif idx == 211: v = 238
+    elif idx == 212: v = 232
+    elif idx == 213: v = 226
+    elif idx == 214: v = 218
+    elif idx == 215: v = 204
+    elif idx == 216: v = 190
     elif idx in DARK_SET:
         r, g, b = pal[idx]
-        # 暗部也朝白提亮：在原亮度转灰的基础上加 60，再夹到 230 以下保留一点阴影层次
-        v = min(230, int(0.5*g + 0.3*r + 0.2*b) + 60)
+        # 暗部提亮幅度取中（+48）：比 v4 沉、比 v5 亮
+        v = min(222, int(0.5*g + 0.3*r + 0.2*b) + 48)
         return (v, v, v)
     else: return None
     return (v, v, v)
