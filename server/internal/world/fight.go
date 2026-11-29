@@ -135,7 +135,7 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
 		if noFly {
-			for _, f := range []*battle.Fighter{b.F[i], b.F[i + battle.SideOffset]} {
+			for _, f := range []*battle.Fighter{b.F[i], b.F[i+battle.SideOffset]} {
 				if f != nil {
 					f.FlyCheat = false
 				}
@@ -203,7 +203,7 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 func (w *World) sendBattleStart(m *entity, field, surprise int) {
 	b := m.fight.b
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
-		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
+		Event:        m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
 		Speed:        w.battleSpeedPct(),
 		MissileSpeed: w.speedPct(w.Rules.MissileSpeed), // 飞行物（弓箭等）与击飞的速度倍数（额外新功能，rules.missileSpeed / flySpeed）
 		FlySpeed:     w.speedPct(w.Rules.FlySpeed)}
@@ -788,8 +788,13 @@ func (w *World) StatUp(charID, stat int) {
 	})
 }
 
+// spiritNecklace 是四灵兽掉的极品灵项链（宠物转生的收走道具）：地 19629、水 19630、火 19631、风 19632。
+// 掉落的其他编号变异灵项链（19672..19687，合成的失败品）品质差，直接帮玩家丢掉并提示。
+var spiritNecklace = map[int]bool{19629: true, 19630: true, 19631: true, 19632: true}
+
 // giveDrops 是战利品分配（battle.c）：打倒的敌人身上的道具，每人最多拿 3 件，满 3 件后新道具一半机率随机换掉一件；
 // 道具栏满了就拿不到。回传拿到的道具名。
+// H5 改：变异灵项链只有最优档能拿（宠物转生的收走道具），差档直接帮玩家丢掉并提示。
 func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 	var got []int
 	for _, f := range b.F {
@@ -811,9 +816,16 @@ func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 		if def == nil {
 			continue
 		}
+		if 19672 <= id && id <= 19687 { // 变异灵项链（合成的失败品）：不是极品 19629..19632，直接帮玩家丢掉
+			w.itemMsg(e, fmt.Sprintf("掉落的%s品质太差，被你丢掉了。", def.Name))
+			continue
+		}
 		if w.addItem(e.inv, w.newItem(def)) < 0 {
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
+		}
+		if spiritNecklace[id] { // 极品灵项链
+			w.itemMsg(e, fmt.Sprintf("获得了极品%s！", def.Name))
 		}
 		names = append(names, def.Name)
 		changed = true

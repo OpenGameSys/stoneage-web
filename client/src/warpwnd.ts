@@ -57,6 +57,23 @@ const ROW = 20;
 const TOWN_ROWS = 9; // 村庄页一屏几行（多的翻页）
 const LV_RIGHT = 24; // 练级页"适合级别"靠右对齐（离窗口右缘的边距），名字再长也不会和它叠
 
+// 转生页：MM 转宠（宠物转生）的素材点。上半是打四原石的试炼洞窟（精灵王-白○○灵75），
+// 下半是四大洞窟一楼——带专属灵项链遇灵兽人龙打四灵石（绿/蓝/红/黄人龙，60 级，红人龙攻高小心翻车）。
+const ORE_TAB = "转生";
+const ORE_LINKS: [string, string, string][] = [
+  ["ore.60308", "试炼洞窟第一层", "入口"],
+  ["ore.60309", "试炼洞窟二层（地原石）", "75级"],
+  ["ore.60310", "试炼洞窟三层（水原石）", "75级"],
+  ["ore.60311", "试炼洞窟四层（火原石）", "75级"],
+  ["ore.60047", "地下秘密通道（风原石）", "75级"],
+];
+const SPIRIT_LINKS: [string, string, string][] = [
+  ["ore.liuli", "琉璃洞窟（地灵石·绿人龙）", "地60"],
+  ["ore.biqing", "碧青洞窟（水灵石·蓝人龙）", "水60"],
+  ["ore.shenhong", "深红洞窟（火灵石·红人龙）", "火60"],
+  ["ore.xuanhuang", "玄黄洞窟（风灵石·黄人龙）", "风60"],
+];
+
 export class WarpWindow {
   open = false;
   private tab = LEVEL_TAB;
@@ -80,7 +97,7 @@ export class WarpWindow {
     ui.text(x + W * 32 - 32, y + 16, "精灵的羽毛", FONT.YELLOW);
     // 分类
     let tx = x + 28;
-    for (const g of [LEVEL_TAB, TOWN_TAB]) {
+    for (const g of [LEVEL_TAB, TOWN_TAB, ORE_TAB]) {
       const on = g === this.tab;
       if (ui.text(tx, y + 44, g, on ? FONT.YELLOW : FONT.AQUA, `warp-g-${g}`) && !on) {
         this.tab = g;
@@ -92,6 +109,7 @@ export class WarpWindow {
     }
     ui.box(x + 24, y + 66, x + W * 64 - 24, y + 67, "rgba(255,255,255,0.25)", true);
     if (this.tab === TOWN_TAB) this.townFrame(x, y);
+    else if (this.tab === ORE_TAB) this.oreFrame(x, y);
     else this.levelFrame(x, y);
     if (ui.text(x + W * 32 - 28, y + H * 48 - 36, "关　闭", FONT.AQUA, "warp-close")) this.close();
   }
@@ -130,6 +148,28 @@ export class WarpWindow {
     ui.text(x + 28, by, `${links.length} 个村庄  第 ${this.page + 1} / ${pages} 页`, FONT.AQUA);
     if (this.page > 0 && ui.text(x + 240, by, "◀上一页", FONT.YELLOW, "warp-prev")) this.page--;
     if (this.page < pages - 1 && ui.text(x + 304, by, "下一页▶", FONT.YELLOW, "warp-next")) this.page++;
+  }
+
+  /** 转生页：上半打四原石的试炼洞窟，下面是打四灵石的四大洞窟一楼（右边标注适合级别） */
+  private oreFrame(x: number, y: number) {
+    const ui = this.host.ui;
+    ui.text(x + 28, y + 76, "宠物转生素材：四原石与四灵石。", FONT.GRAY);
+    let ly = y + 102;
+    for (const [key, name, lv] of ORE_LINKS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `warp-${key}`)) this.go(key, name);
+      if (ui.hovered(`warp-${key}`)) this.host.ui.bottomLine = `${name}（${lv}）：点这里传送过去。`;
+      ui.text(x + W * 64 - LV_RIGHT - measure(lv), ly, lv, FONT.YELLOW);
+      ly += ROW;
+    }
+    ly += 6;
+    ui.text(x + 28, ly, "四大灵石（带专属灵项链遇灵兽；宠防御人输出，深红攻高小心）", FONT.AQUA);
+    ly += ROW;
+    for (const [key, name, lv] of SPIRIT_LINKS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `warp-${key}`)) this.go(key, name);
+      if (ui.hovered(`warp-${key}`)) this.host.ui.bottomLine = `${name}（${lv}）：点这里传送过去。`;
+      ui.text(x + W * 64 - LV_RIGHT - measure(lv), ly, lv, FONT.YELLOW);
+      ly += ROW;
+    }
   }
 
   /** 传送：发给服务端（战斗中服务端会拒绝），提示并收起面板 */

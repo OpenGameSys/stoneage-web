@@ -49,7 +49,7 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 	"npcgen_dengon": "Dengon", "bankman": "Bankman", "npcgen_charm": "Charm", "luckyman": "LuckyMan", "npcgen_janken": "Janken",
 	"bus": "Bus", "airplane": "Airplane", "npc_transmigration": "Transmigration",
 	"npcgen_tower": "TowerEntry", "npcgen_towerreward": "TowerReward",
-	"npcgen_upgrade": "UpgradeMan"}
+	"npcgen_upgrade": "UpgradeMan", "npcgen_npcenemy": "NPCEnemy"}
 
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,

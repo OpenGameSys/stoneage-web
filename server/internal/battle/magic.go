@@ -752,6 +752,11 @@ func (b *Battle) skillMagic(f *Fighter, s *data.Skill, target int) (Command, boo
 			if m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllMySide {
 				target = 20 + f.Side()
 			}
+		default:
+			// 一方全体的负面咒术（毒雾/石化的精灵…）也是点哪边就哪边全体
+			if m.Target == data.MagicTargetWholeOtherSide || m.Target == data.MagicTargetAllOtherSide {
+				target = skillTargets(f, s, target)
+			}
 		}
 	default:
 		fn := map[string]string{"PETSKILL_Nocast": "MAGIC_Nocast", "PETSKILL_Barrier": "MAGIC_Barrier",

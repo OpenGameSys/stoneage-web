@@ -785,11 +785,11 @@ type attackOpts struct {
 	duckMod  int     // 目标闪避加成（一击必杀、狂暴攻击）
 	status   int     // 附加的异常状态
 	turns    int
-	gbreak   int // 1 破除防御，2 破除防御之2
-	drain    int // 吸血：伤害的百分比回到自己身上
-	mpDamage int // MP 攻击：目标 MP 的百分比
-	noDuck   bool    // 合击必中（额外新功能）：跳过闪避判定
-	joint    int     // 合击人数（额外新功能），≥2 时写进事件的 Joint
+	gbreak   int  // 1 破除防御，2 破除防御之2
+	drain    int  // 吸血：伤害的百分比回到自己身上
+	mpDamage int  // MP 攻击：目标 MP 的百分比
+	noDuck   bool // 合击必中（额外新功能）：跳过闪避判定
+	joint    int  // 合击人数（额外新功能），≥2 时写进事件的 Joint
 	// skill2.go 的技能
 	noCounter  bool    // 不会引起反击（只有普通攻击那一组 case 有反击，BATTLE_S_AttackDamage 等没有）
 	criMod     float64 // 会心机率倍率（浴血狂袭 ×1.3），0 视为 1
@@ -971,7 +971,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		e.Guarded = true
 	}
 	if dmg < 1 && o.gbreak != 1 {
-		dmg = b.randi(0, 1)
+		// H5 改：打高防目标时至少给 1 点（原版 randi(0,1) 有一半是 0，配合属性相克看起来像完全打不动）
+		dmg = 1
 	}
 	if dmg == 0 {
 		e.Result = Miss

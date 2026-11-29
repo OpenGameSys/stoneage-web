@@ -37,6 +37,10 @@ func wpick(rnd *rand.Rand, w []int) int {
 	return len(w) - 1
 }
 
+// appearFree 是不管出现道具、没带也遇得到的队伍（四灵兽 group 830..833：原版要带"玛蕾菲雅喜欢的项链"19624
+// 才会出现，转生打四灵石的前置太麻烦，这里放开）。
+var appearFree = map[int]bool{830: true, 831: true, 832: true, 833: true}
+
 // PickEnemies 是 ENEMY_getEnemy：先按权重选一支队伍，再决定出场数量（1..区域上限，且不超过队伍里各敌人上限之和），
 // 然后按权重逐只抽敌人，同种敌人不超过它的 CreateMax。队伍的 GROUP_APPEARBYITEMID / NOTAPPEARBYITEMID：
 // 遇敌的人身上（含装备）有那件道具才出现 / 就不出现；has 是 nil 时当作身上什么都没有。
@@ -45,7 +49,7 @@ func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, ha
 	var gw []int
 	for i, gid := range area.Groups {
 		g := bd.Groups[gid]
-		if g == nil || g.AppearItem != -1 && (has == nil || !has(g.AppearItem)) || g.HideItem != -1 && has != nil && has(g.HideItem) {
+		if g == nil || !appearFree[g.ID] && g.AppearItem != -1 && (has == nil || !has(g.AppearItem)) || g.HideItem != -1 && has != nil && has(g.HideItem) {
 			continue
 		}
 		groups = append(groups, g)

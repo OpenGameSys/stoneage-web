@@ -24,3 +24,16 @@ graphicname=16018
 name=换礼商
 enemy=npcgen_upgrade|
 }
+
+# 黑暗精灵王（渔村 70,69，刷楼使者旁边）：说话或走上身开打，120 级，会不断放高级魔法（LV4 系 + 毁天灭地），用来练魔法抗性
+{
+floorid=2000
+borncorner=70,73,70,73
+time=0
+createnum=1
+dir=6
+ignoreinvincible=1
+graphicname=100444
+name=黑暗精灵王
+enemy=npcgen_npcenemy|entype:2|enemyno:1690|onebattle:1|startmsg:想练习抗性吗？那就来吧！|deniedmsg:一次只能和我一个人战斗。|endmsg:还不错，有点抗性的样子了。
+}
