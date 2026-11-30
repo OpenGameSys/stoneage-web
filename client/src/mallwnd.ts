@@ -25,6 +25,8 @@ const COIN_GOODS: [number, string, string][] = [
 // 积分商城的商品清单（服务端 mallGoods 里 Coin=false 的）
 const POINT_GOODS: [number, string, string][] = [
   [24151, "福利lv5弓（30天）", "10 积分"],
+  [32810, "年兽礼盒（随机一只年兽）", "10 积分"],
+  [2240, "宠技罐头·撕裂伤口1", "50 积分"],
 ];
 
 const W = 5, H = 6; // 320×288
