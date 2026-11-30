@@ -3,9 +3,12 @@
 package world
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 // mallGoods 是石币商城的商品清单（目前只有豪华船生鱼片，0 石币）。
@@ -64,4 +67,29 @@ func (w *World) MallBuy(charID int, item, count int) {
 		e.char.Gold -= total
 		w.itemsChanged(e)
 	})
+}
+
+// sendPoints 把账号积分发给客户端（PointInfo）：上线时与 GM 加减后。
+// 积分存在账号上（store 的 accounts.points），同账号的角色共用。
+func (w *World) sendPoints(e *entity) {
+	if e.client == nil || e.char.AccountID <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	n, err := w.db.GetPoints(ctx, e.char.AccountID)
+	if err != nil {
+		w.log.Warn("查积分失败", "char", e.name, "err", err)
+		return
+	}
+	e.client.Send(&proto.PointInfo{Points: n})
+}
+
+// sendPointsToAccount 给某账号在线的所有角色发最新积分（GM 加减后同步）。
+func (w *World) sendPointsToAccount(accountID int64) {
+	for _, p := range w.players {
+		if p.char.AccountID == accountID {
+			w.sendPoints(p)
+		}
+	}
 }

@@ -127,6 +127,7 @@ export interface MenuHost {
   gmSend(text: string): void;                   // GM 指令（GmCommand，只有 GM 有选单）
   warpTo(target: string): void;                 // 羽毛传送（WarpPanel，服务端的白名单 key）
   mallBuy(item: number): void;                  // 商城购买（MallBuy，服务端按白名单发货）
+  points(): number;                             // 账号积分（PointInfo，积分商城显示）
   shopIcon(): HTMLCanvasElement | null;         // 商城图标（图 22885，gem 加载的）
   giftIcon(): HTMLCanvasElement | null;         // 礼盒图（图 24307，积分商城页装饰）
   gmList(kind: string): void;                   // GM 窗口的清单（GmListReq）
@@ -211,7 +212,7 @@ export class Menus {
     });
     // 商城（额外新功能）：石币商城 / 积分商城两页，点"购买"送 MallBuy（服务端按白名单发货）
     this.mall = new MallWindow({
-      ui, gold: () => this.items.inv.gold, buy: (item) => host.mallBuy(item), chat: (t) => host.chat(t, FONT.YELLOW), esc: () => host.esc(), icon: () => host.giftIcon(),
+      ui, gold: () => this.items.inv.gold, points: () => host.points(), buy: (item) => host.mallBuy(item), chat: (t) => host.chat(t, FONT.YELLOW), esc: () => host.esc(), icon: () => host.giftIcon(),
     });
     this.mapWnd = new MapWindow({ ui, assets: host.assets, root: host.root, field: () => host.field(), walkTo: (x, y) => { const f = host.field(); if (f) f.target = [x, y]; } });
     this.vendor = new VendorWindow({

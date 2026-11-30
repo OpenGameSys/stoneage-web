@@ -20,6 +20,7 @@ var (
 	ErrBadLogin = errors.New("账号或密码错误")
 	ErrMailFull = errors.New("信箱满了")
 	ErrNoSecret = errors.New("这个账号没有设定安全码")
+	ErrBadPoints = errors.New("积分不足或数量不对")
 )
 
 type Account struct {
@@ -88,6 +89,15 @@ type Store interface {
 	// AccountInfo 是系统窗口"个人信息"要的：账号名、注册时间、有没有设安全码
 	AccountInfo(ctx context.Context, id int64) (AccountInfo, error)
 	AccountExists(ctx context.Context, name string) (bool, error)
+	// 积分（私服扩展，未来积分商城用）：每个账号一份，同账号的角色共用。
+	// AddPoints 加减积分（delta 可负），回传加减后的值；扣成负数拒绝（ErrBadPoints）。
+	AddPoints(ctx context.Context, accountID int64, delta int) (int, error)
+	GetPoints(ctx context.Context, accountID int64) (int, error)
+	// AccountByName 按账号名查账号（GM 命令按名字发积分用）；没有回 ErrBadLogin
+	AccountByID(ctx context.Context, id int64) (Account, error)
+	AccountByName(ctx context.Context, name string) (Account, error)
+	// AccountIDOfChar 查角色属于哪个账号（GM 按角色名查积分用）；角色不存在回 ErrBadLogin
+	AccountIDOfChar(ctx context.Context, charName string) (int64, string, error) // 账号ID、角色名
 	ListCharacters(ctx context.Context, accountID int64) ([]Character, error)
 	CreateCharacter(ctx context.Context, c Character) (Character, error)
 	DeleteCharacter(ctx context.Context, accountID, charID int64) error
@@ -194,6 +204,8 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN luck_time INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE accounts ADD COLUMN secret BLOB NOT NULL DEFAULT X''`,
 	`ALTER TABLE characters ADD COLUMN trans_eq INTEGER NOT NULL DEFAULT 0`,
+	// 积分（私服扩展）：每个账号一份，同账号的角色共用；未来积分商城用
+	`ALTER TABLE accounts ADD COLUMN points INTEGER NOT NULL DEFAULT 0`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -296,6 +308,60 @@ func (s *sqliteStore) AccountExists(ctx context.Context, name string) (bool, err
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE name = ?`, name).Scan(&n)
 	return n > 0, err
+}
+
+// AddPoints 加减账号的积分（delta 可负），回传加减后的值；扣成负数拒绝（积分商城用）。
+func (s *sqliteStore) AddPoints(ctx context.Context, accountID int64, delta int) (int, error) {
+	if delta < 0 {
+		var cur int
+		if err := s.db.QueryRowContext(ctx, `SELECT points FROM accounts WHERE id = ?`, accountID).Scan(&cur); err != nil {
+			return 0, err
+		}
+		if cur+delta < 0 {
+			return cur, ErrBadPoints
+		}
+	}
+	var v int
+	err := s.db.QueryRowContext(ctx, `UPDATE accounts SET points = points + ? WHERE id = ? RETURNING points`, delta, accountID).Scan(&v)
+	return v, err
+}
+
+func (s *sqliteStore) GetPoints(ctx context.Context, accountID int64) (int, error) {
+	var v int
+	err := s.db.QueryRowContext(ctx, `SELECT points FROM accounts WHERE id = ?`, accountID).Scan(&v)
+	return v, err
+}
+
+// AccountByName 按账号名查账号（GM 命令按名字发积分用）；没有回 ErrBadLogin。
+func (s *sqliteStore) AccountByID(ctx context.Context, id int64) (Account, error) {
+	var a Account
+	err := s.db.QueryRowContext(ctx, `SELECT id, name FROM accounts WHERE id = ?`, id).Scan(&a.ID, &a.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, ErrBadLogin
+	}
+	return a, err
+}
+
+// AccountByName 按账号名查账号（GM 命令按名字发积分用）；没有回 ErrBadLogin。
+func (s *sqliteStore) AccountByName(ctx context.Context, name string) (Account, error) {
+	var a Account
+	err := s.db.QueryRowContext(ctx, `SELECT id, name FROM accounts WHERE name = ?`, name).Scan(&a.ID, &a.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Account{}, ErrBadLogin
+	}
+	return a, err
+}
+
+// AccountIDOfChar 查角色属于哪个账号（GM 按角色名查 / 发积分用）；角色不存在回 ErrBadLogin。
+func (s *sqliteStore) AccountIDOfChar(ctx context.Context, charName string) (int64, string, error) {
+	var accountID int64
+	var char string
+	err := s.db.QueryRowContext(ctx, `SELECT account_id, name FROM characters WHERE name = ? AND deleted = 0`, charName).
+		Scan(&accountID, &char)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", ErrBadLogin
+	}
+	return accountID, char, err
 }
 
 func (s *sqliteStore) Authenticate(ctx context.Context, name, password string) (Account, error) {

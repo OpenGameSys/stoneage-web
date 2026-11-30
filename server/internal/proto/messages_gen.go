@@ -1222,6 +1222,12 @@ type StepMs struct {
 
 func (*StepMs) MsgType() string { return "StepMs" }
 
+type PointInfo struct {
+	Points int `json:"points,omitempty"`
+}
+
+func (*PointInfo) MsgType() string { return "PointInfo" }
+
 // Message 是所有消息共有的接口。
 type Message interface{ MsgType() string }
 

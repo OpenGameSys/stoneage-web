@@ -359,6 +359,7 @@ const app: App = {
     c.on("FamilyStatus", (m) => { familyStatus = m; const w = familyWnd(); if (w) w.status = m; });
     c.on("Status", (m) => { selfStatus = m; });
     c.on("Inventory", (m) => { inventory = m; if (screen instanceof FieldScreen) screen.setInventory(m); });
+    c.on("PointInfo", (m) => { points = m.points; }); // 账号积分（同账号的角色共用）
     c.on("Pets", (m) => { pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
     c.on("PetSkillResult", (m) => { if (screen instanceof FieldScreen) screen.menus.items.mixResult(m.ok); });
     c.on("Flags", (m) => { etcFlag = m.flags; });
@@ -549,6 +550,7 @@ let pets: S2CPets | null = null; // 宠物栏（原版 pet[5] 与 pc.battlePetNo
 // 组队（原版 party[5] 与 partyModeFlag）：0 是队长，空位是 null；etcFlag 是 FS 开关
 const party: (PartyMember | null)[] = [null, null, null, null, null];
 let etcFlag = 0;
+let points = 0; // 账号积分（积分商城显示用，PointInfo）
 let mailLamp = false; // 有没看过的邮件（CG_FIELD_MAIL_LAMP 闪）
 let mailPetNo = -1;   // 邮件宠物（pc.mailPetNo，只在客户端）
 let pendingDuel: { delta: number; dp: number } | null = null; // RD：决斗打完要显示的 DP
@@ -727,6 +729,7 @@ class FieldScreen implements Screen {
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
     mallBuy: (item) => app.net?.send({ t: "MallBuy", item, count: 1 }),
+    points: () => points,
     shopIcon: () => gem.shopIcon(),
     giftIcon: () => gem.giftIcon(),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
