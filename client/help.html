@@ -70,6 +70,7 @@
   <div id="tabs">
     <button id="tab-items" class="on">道具</button>
     <button id="tab-pets">宠物</button>
+    <button id="tab-rides">骑乘</button>
   </div>
   <input id="q" type="search" placeholder="搜编号或名字…（支持多个关键字，空格分开）" autofocus>
   <span class="count" id="count"></span>
@@ -79,7 +80,8 @@
 <div id="toast"></div>
 <script src="helpdata.js"></script>
 <script type="module">
-// 数据：HELPDATA = { items: [{id, n(名字), img(图号), gi(图像索引)}], pets: [{id, n, img(动画号), gi(STAND 首帧索引), lv(等级串)}] }
+// 数据：HELPDATA = { items: [{id, n(名字), img(图号), gi(图像索引)}], pets: [{id, n, img(动画号), gi(STAND 首帧索引), lv(等级串)}],
+//   rides: [{n(人物·宠物), img(骑乘形象号), pet(宠物原形象), typ(来源), gi(图像索引), pgi(宠物图), pid(宠物编号)}] }
 const D = window.HELPDATA;
 
 // —— 图像解码（照 client/src/assets.ts imageCanvas 的做法）：i8 页查 palettes.png 第 0 行（白天），rgba 直接用 ——
@@ -177,7 +179,7 @@ function match(item) {
   const t = q.value.trim().toLowerCase();
   if (!t) return true;
   const keys = t.split(/\s+/);
-  const hay = (item.id + " " + item.n).toLowerCase();
+  const hay = ((item.id ?? item.img) + " " + (item.typ || "") + " " + item.n).toLowerCase();
   return keys.every((k) => hay.includes(k));
 }
 
@@ -190,10 +192,16 @@ function render() {
     const card = document.createElement("div");
     card.className = "card";
     card.dataset.idx = it.gi;
-    card.dataset.cmd = mode === "items" ? `/item ${it.id}` : `/pet ${it.id}`;
-    const cmd = mode === "items" ? `/item ${it.id}` : `/pet ${it.id}`;
+    const cmd = mode === "items" ? `/item ${it.id}` : mode === "rides" ? `/sprite ${it.img}` : `/pet ${it.id}`;
+    card.dataset.cmd = cmd;
     let body;
-    if (mode === "pets") {
+    if (mode === "rides") {
+      // 骑乘：来源徽标（骑证 / 老虎 / 庄园 / 镶嵌 / 固定）+ 宠物编号（/pet 用的 enemy 编号）
+      const cls = { "骑证": "capt yes", "老虎": "capt no", "庄园": "rk", "镶嵌": "capt no", "固定": "capt yes" }[it.typ] || "capt";
+      const pid = it.pid > 0 ? `#${it.pid}` : "—";
+      body = `<div class="row"><span class="${cls}">${esc(it.typ)}</span><span class="lab">宠物 ${pid}</span></div>` +
+        (it.pgi >= 0 ? `<div class="id">原形象 ${it.pet}</div>` : "");
+    } else if (mode === "pets") {
       // 宠物：结构化布局（捕获、属性、成长、四维、技能）
       const capt = it.capt > 0
         ? `<span class="capt yes">可捕获 · 难度${it.capt}</span>`
@@ -219,7 +227,7 @@ function render() {
       const desc = it.d ? `<div class="desc">${esc(it.d)}</div>` : "";
       body = info + mods + desc;
     }
-    card.innerHTML = `<canvas width="48" height="48"></canvas><div class="id">#${it.id}</div>` +
+    card.innerHTML = `<canvas width="48" height="48"></canvas><div class="id">#${it.id ?? it.img}</div>` +
       `<div class="name">${esc(it.n)}</div>${body}` +
       `<button class="cmd" type="button" title="点击复制">${esc(cmd)}</button>`;
     frag.appendChild(card);
@@ -285,15 +293,17 @@ list.addEventListener("mousemove", (e) => {
 list.addEventListener("mouseleave", () => (tip.style.display = "none"));
 
 // —— 选项卡 ——
-const tabItems = document.getElementById("tab-items"), tabPets = document.getElementById("tab-pets");
+const tabItems = document.getElementById("tab-items"), tabPets = document.getElementById("tab-pets"), tabRides = document.getElementById("tab-rides");
 function setMode(m) {
   mode = m;
   tabItems.classList.toggle("on", m === "items");
   tabPets.classList.toggle("on", m === "pets");
+  tabRides.classList.toggle("on", m === "rides");
   render();
 }
 tabItems.onclick = () => setMode("items");
 tabPets.onclick = () => setMode("pets");
+tabRides.onclick = () => setMode("rides");
 q.oninput = () => render();
 
 // —— 启动 ——

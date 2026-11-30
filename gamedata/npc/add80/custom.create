@@ -37,6 +37,21 @@ graphicname=100444
 name=黑暗精灵王
 enemy=npcgen_npcenemy|entype:2|enemyno:1690|onebattle:1|startmsg:想练习抗性吗？那就来吧！|deniedmsg:一次只能和我一个人战斗。|endmsg:还不错，有点抗性的样子了。
 }
+
+# 精灵王（渔村 70,66，福利商店旁边）：人物转生（80 级以上，各转带守护兽）/ 宠物转生（带着自己的 79 级玛蕾菲雅），
+# 与漆黑的洞窟地下 20 楼那尊一样，方便不用跑洞
+{
+floorid=2000
+borncorner=70,66,70,66
+time=0
+createnum=1
+dir=6
+ignoreinvincible=1
+graphicname=100444
+name=精灵王
+enemy=npc_transmigration|file:giiru/event/sikkoku/ten.arg
+}
+
 # 积分兑换（渔村 61,67）：宠物换积分（一转 6.0 成长以上换 1 积分）/ 道具换积分
 {
 floorid=2000

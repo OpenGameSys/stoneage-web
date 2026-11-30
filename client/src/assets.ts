@@ -2,6 +2,7 @@
 // 取图接口是同步的：数据没到就返回 null 并在后台开始加载，下一帧再画。
 
 import type { Renderer, Texture } from "./renderer.ts";
+import { initResCache, resFetch } from "./rescache.ts";
 
 export interface ImageEntry { set: number; page: number; x: number; y: number; w: number; h: number; ox: number; oy: number; }
 export interface AnimAction { dir: number; type: number; ticks: number; freeze?: number; frames: [number, number, number, number][]; }
@@ -80,8 +81,9 @@ export class Assets {
 
   /** 启动时：manifest、地图图号表、调色板、二进制索引（progress 是 0..1 的下载进度） */
   async init(progress: (p: number) => void = () => {}) {
-    this.manifest = await (await fetch(this.root + "manifest.json")).json();
-    const t = await (await fetch(this.root + "tiles.json")).json();
+    await initResCache(this.root); // 先取资源 md5 清单（no-cache 很小），之后资源没变就不重新下载
+    this.manifest = JSON.parse(await (await resFetch(this.root + "manifest.json")).text());
+    const t = JSON.parse(await (await resFetch(this.root + "tiles.json")).text());
     for (const r of t.tiles as number[][]) {
       this.tileIndex.set(r[0], r[1]);
       if (r[2] > 1 || r[3] > 1) this.tileSize.set(r[0], [r[2], r[3]]);
@@ -92,11 +94,11 @@ export class Assets {
   }
 
   private async loadIndex(progress: (p: number) => void) {
-    const res = await fetch(this.root + "index.bin.gz");
-    if (!res.ok || !res.body) throw new Error(`index.bin.gz: ${res.status}`);
-    const total = Number(res.headers.get("Content-Length") ?? 0);
+    // 走 resFetch（md5 与服务器清单一致就直接用 IndexedDB 缓存，不下载）；进度按压缩 blob 的读取近似算
+    const blob = await resFetch(this.root + "index.bin.gz");
+    const total = blob.size || 0;
     let got = 0;
-    const counted = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    const counted = blob.stream().pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) { got += chunk.byteLength; if (total) progress(got / total); ctl.enqueue(chunk); },
     }));
     const buf = await new Response(counted.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
@@ -164,7 +166,7 @@ export class Assets {
     const chunk = this.chunks.get(c);
     if (chunk === undefined) {
       this.chunks.set(c, null);
-      this.load(fetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.json()).then((j) => { this.chunks.set(c, j.img); }));
+      this.load(resFetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.json()).then((j) => { this.chunks.set(c, j.img); }));
       return null;
     }
     if (chunk === null) return null;
@@ -224,7 +226,7 @@ export class Assets {
     for (let i = 0; !e && i < 50; i++) { await new Promise((r) => setTimeout(r, 50)); e = this.image(idx); }
     if (!e || e.page < 0) return null;
     const load = async (url: string) => {
-      const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const bmp = await createImageBitmap(await resFetch(url), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d")!;
       g.drawImage(bmp, 0, 0);
       return g.getImageData(0, 0, bmp.width, bmp.height);
@@ -260,7 +262,7 @@ export class Assets {
       return def;
     }
     this.anims.set(id, null);
-    this.load(fetch(`${this.root}anim/${id}.json`).then((r) => r.json()).then((j: AnimDef) => {
+    this.load(resFetch(`${this.root}anim/${id}.json`).then((r) => r.json()).then((j: AnimDef) => {
       this.anims.set(id, j);
       for (const p of j.pages) { const [s, n] = p.split("/"); this.page(SETS.indexOf(s), Number(n)); }
     }));

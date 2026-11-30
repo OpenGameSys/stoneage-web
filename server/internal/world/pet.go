@@ -97,6 +97,13 @@ func parsePets(s string) *petBag {
 			return &petBag{Battle: -1, Ride: -1}
 		}
 	}
+	// H5 改：玛蕾菲雅（718 / 401）的等级上限直接放开到 79（转生要的等级），
+	// 原版要带她到处看风景、逐段说话才提高上限（10→15→…→79），太折腾；存档里已存的 limit 也一并覆盖。
+	for _, p := range b.Pets {
+		if p != nil && (p.TempNo == 718 || p.TempNo == 401) {
+			p.LimitLevel = 79
+		}
+	}
 	if b.Battle < 0 || b.Battle >= PetSlots || b.Pets[b.Battle] == nil {
 		b.Battle = -1
 	}

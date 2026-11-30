@@ -65,7 +65,8 @@ export class LoginScreen implements Screen {
   // H5 新增的两个对话框（原版账号由官网注册、找回密码也在官网）：注册（账号 / 密码 / 确认密码 / 安全码）、找回密码（账号 / 安全码 / 新密码 / 确认）
   private dialog: "register" | "reset" | null = null;
   private fields: InputBox[] = [];
-  constructor(app: App) { this.app = app; }
+  private switchAccount: boolean; // 「切换帐号」进来的：只带账号回来，密码不自动登录（额外新功能）
+  constructor(app: App, switchAccount = false) { this.app = app; this.switchAccount = switchAccount; }
 
   enter() {
     this.id = new InputBox(this.app.canvas, 456, 154, 92, 16, { maxLength: 16 });
@@ -79,7 +80,8 @@ export class LoginScreen implements Screen {
       // 记住密码（额外新功能）：本机存 MD5，登录成功直接用；改了密码的 MD5 会在服务端比对失败
       this.passMd5 = localStorage.getItem("sa-pass") ?? "";
     } catch {}
-    // 上次的账号带着密码就不用再输：回车直接进（自动重连进行中不自动登录，重连循环自己会走完整序列）
+    if (this.switchAccount) this.passMd5 = ""; // 切换帐号：不带自动登录的密码，密码框要重新输
+    // 上次的账号带着密码就不用再输：回车直接进（自动重连进行中不自动登录，重连循环自己会走完整序列；切换帐号也不自动登）
     setTimeout(() => {
       if (this.app.reconnecting ?? false) { this.pass.focus(); return; }
       if (this.id.value && this.passMd5) { this.submit("Login", true); return; } // submit 是 async（返回 Promise），不能挂在三元的 .focus() 链里
@@ -277,6 +279,11 @@ export class LineScreen implements Screen {
     if (ui.textButton(tx + (items.length >> 2) * 128, ty + 75, "  回上一页  ", FONT.YELLOW, "back")) {
       if (this.group < 0) { this.app.disconnect(); this.app.go(new LoginScreen(this.app)); }
       else this.group = -1;
+    }
+    // 切换帐号（额外新功能）：回登录页但不自动登录（密码要重输），换别的账号登录用
+    if (this.group < 0 && ui.textButton(tx + (items.length >> 2) * 128 + 130, ty + 75, "  切换帐号  ", FONT.YELLOW, "switch")) {
+      this.app.disconnect();
+      this.app.go(new LoginScreen(this.app, true));
     }
     ui.bottomLine = this.group < 0 ? "请选择大区。" : "请选择线路。";
   }

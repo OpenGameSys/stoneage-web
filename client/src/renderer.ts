@@ -7,6 +7,8 @@
 export interface Texture { tex: WebGLTexture; indexed: boolean; w: number; h: number; }
 export interface Quad { tex: Texture; x: number; y: number; u: number; v: number; w: number; h: number; }
 
+import { resFetch } from "./rescache.ts";
+
 const VS = `#version 300 es
 in vec2 aPos; in vec2 aUv; out vec2 vUv; uniform vec2 uView;
 void main(){ vUv = aUv; gl_Position = vec4(aPos / uView * vec2(2.,-2.) + vec2(-1.,1.), 0., 1.); }`;
@@ -131,9 +133,8 @@ export class Renderer {
   }
 
   async loadTexture(url: string, indexed: boolean): Promise<Texture> {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url}: ${res.status}`);
-    const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const blob = await resFetch(url); // md5 一致就取 IndexedDB 缓存，不走网络
+    const bmp = await createImageBitmap(blob, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
     const gl = this.gl, tex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, tex);
     if (indexed) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, bmp);

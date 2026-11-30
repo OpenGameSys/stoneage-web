@@ -984,7 +984,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		}
 	}
 	if o.dmgMod > 0 {
-		dmg = int(float64(dmg) * o.dmgMod)
+		dmg = max(1, int(float64(dmg)*o.dmgMod)) // 保底 1：兜底的 1 点经 ×0.3/0.7/0.8 的群攻减伤截断会变回 0
 	}
 	if isCounter && dmg > 0 {
 		dmg = max(1, int(float64(dmg)*0.75))

@@ -14,9 +14,9 @@ func TestNewbieRideGift(t *testing.T) {
 		t.Fatal("itemset6.txt 没有 32778 新手骑宠礼包")
 	}
 	slot := bagSlot(w, id, gift)
+	w.ItemUse(id, slot, 0) // ItemUse 自己走 Do；不能嵌在 w.Do 里（会自等死锁）
 	w.Do(func() {
 		e := w.players[id]
-		w.ItemUse(id, slot, 0)
 		if len(petsOf(e)) != 2 {
 			t.Fatalf("应得到两只宠物，现在 %d 只", len(petsOf(e)))
 		}

@@ -353,7 +353,13 @@ func (w *World) battleTimeout(room *battleRoom) {
 
 // flownHome 是 BATTLE_UltimateExtra 里玩家被击飞的后续：传回记录点（CHAR_LASTTALKELDER）、拆队（CHAR_DischargePartyNoMsg）。
 // 魅力与宠物忠诚度的惩罚在 afterTurn 里按事件扣。提示那一句是 H5 加的（原版只在 debug 时说）。
+// 强力伴侣的复制体被击飞：直接收回（removePartner 会把它从队伍和地图上拿掉），不传回记录点。
 func (w *World) flownHome(e *entity) {
+	if isClone(e) {
+		w.sysMsg(e.partner, "强力伴侣被击飞了，已经收回。", colorYellow)
+		w.removePartner(e, nil, "")
+		return
+	}
 	w.leaveParty(e, false)
 	h := w.elderPos(e)
 	w.placeOnFloor(e, h.Floor, h.X, h.Y, e.dir)

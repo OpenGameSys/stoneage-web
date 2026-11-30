@@ -73,6 +73,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "物品", Cmd: "/clearbag", Name: "清空道具栏", Args: []string{"确认"}, Kinds: []string{"opt:确定"}, Defaults: []string{"确定"}, Hint: "丢掉道具栏里的全部道具（装备着的不动）"},
 	{Group: "宠物", Cmd: "/pet", Name: "给宠物", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", "1"}, Hint: "照捕获的方式给；点\"选择\"从全部敌人里挑"},
 	{Group: "宠物", Cmd: "/givepet", Name: "送宠物给人", Args: []string{"角色", "敌人", "等级"}, Kinds: []string{"player", "enemy", ""}, Defaults: []string{"", "", "1"}, Hint: "给这条线路上的别的玩家（照 /pet 的方式给）"},
+	{Group: "宠物", Cmd: "/petalloc", Name: "宠物成长", Args: []string{"角色", "宠物", "体力", "腕力", "耐力", "敏捷"}, Kinds: []string{"player", "pet", "", "", "", ""},
+		Defaults: []string{"", "1", "37", "37", "38", "38"}, Hint: "设定基础成长（CHAR_ALLOCPOINT），总和上限 150；不填角色就设自己的"},
 	{Group: "宠物", Cmd: "/petlv", Name: "宠物等级", Args: []string{"宠物", "等级"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "30"}, Hint: "照升级的方式长上去（只能往上）"},
 	{Group: "宠物", Cmd: "/petai", Name: "宠物忠诚", Args: []string{"宠物", "变动值"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "10000"}, Hint: "忠诚度变动值，10000 = +100"},
 	{Group: "宠物", Cmd: "/petskill", Name: "教宠物技能", Args: []string{"宠物", "技能栏", "技能"}, Kinds: []string{"pet", "opt:1|2|3|4|5|6|7", "skill"},
@@ -522,9 +524,9 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		changed()
 		reply("转生次数设为 %d（只改次数，要照原版重算请用 /tensei）", n)
 	case "/tensei":
-		// CHAR_CHAT_DEBUG_Trans：不看任务与宠物条件，只要 80 级以上（原版的 GM 指令先算数值才加转生次数，这里照精灵王的顺序）
+		// CHAR_CHAT_DEBUG_Trans：不看任务与宠物条件，只要 120 级以上（transMinLevel）（原版的 GM 指令先算数值才加转生次数，这里照精灵王的顺序）
 		if c.Level < transMinLevel || c.Trans >= transMax {
-			reply("要 80 级以上、不到 %d 转才能转生（现在 %d 级、%d 转）", transMax, c.Level, c.Trans)
+			reply("要 %d 级以上、不到 %d 转才能转生（现在 %d 级、%d 转）", transMinLevel, transMax, c.Level, c.Trans)
 			return true
 		}
 		before := [4]int{c.Vital, c.Str, c.Tgh, c.Dex}
@@ -718,6 +720,33 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			w.petsChanged(t)
 			gmReply(t, "GM 送你一只宠物")
 			reply("给了 %s 一只 %s（%d 级，第 %d 格）", t.name, p.Name, p.Level, slot+1)
+		}
+	case "/petalloc": // /petalloc [角色] 格位 体 腕 耐 敏：设定宠物的基础成长（CHAR_ALLOCPOINT）；不带角色就设自己的
+		if len(f) >= 6 { // 带角色：/petalloc 角色 格位 体 腕 耐 敏
+			slot, vi, st, tg, dx := num(2, 0, PetSlots-1), num(3, 0, 150), num(4, 0, 150), num(5, 0, 150), num(6, 0, 150)
+			t := player(1)
+			if bad || t == nil {
+				return true
+			}
+			if slot < 0 || slot >= PetSlots || t.pets.Pets[slot] == nil {
+				reply("%s 的第 %d 格没有宠物", t.name, slot+1)
+				return true
+			}
+			t.pets.Pets[slot].Alloc = [4]int{vi, st, tg, dx}
+			w.petsChanged(t)
+			reply("把 %s 的 %s 成长设为 体%d 腕%d 耐%d 敏%d", t.name, t.pets.Pets[slot].displayName(), vi, st, tg, dx)
+			return true
+		}
+		slot, vi, st, tg, dx := num(1, 0, PetSlots-1), num(2, 0, 150), num(3, 0, 150), num(4, 0, 150), num(5, 0, 150)
+		if bad {
+			return usage()
+		}
+		if p := w.petAt(e, slot); p == nil {
+			reply("第 %d 格没有宠物", slot+1)
+		} else {
+			p.Alloc = [4]int{vi, st, tg, dx}
+			w.petsChanged(e)
+			reply("%s 成长设为 体%d 腕%d 耐%d 敏%d", p.displayName(), vi, st, tg, dx)
 		}
 	case "/petlv": // /petlv 格位 等级：照升级的方式长到那一级
 		slot, lv := num(1, 0, PetSlots-1), num(2, 1, MaxLevel)
