@@ -41,12 +41,17 @@ export function drawPetSelect(ui: Ui, win: S2CNpcWindow, pets: PetInfo[], reply:
   const W = 7, H = 5, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
   ui.window(x, y, W, H, "npc-win");
   ui.text(x + 54, y + 21, "＝＝＝         请选择宠物         ＝＝＝", FONT.WHITE);
+  // 窗口文字非空时是按宠物栏顺序的每只标记（积分兑换：可换/不可换/"-"），画在行尾
+  const marks = win.text ? win.text.split("|") : [];
   [...pets].sort((a, b) => a.slot - b.slot).forEach((p, k) => {
     const j = k + 1, ty = y + 21 + (j + 1) * 21, id = `psel-${p.slot}`;
     ui.hitBox(x + 41, y + 18 + (j + 1) * 21, x + 41 + 366, y + 18 + (j + 1) * 21 + 20, id);
     ui.text(x + 42, ty, petName(p), FONT.WHITE);
     ui.text(x + 260, ty, `LV.${p.level}`, FONT.WHITE);
     ui.text(x + 314, ty, `MaxHP ${p.maxHp}`, FONT.WHITE);
+    const mark = marks[p.slot] ?? "";
+    if (mark === "可换") ui.text(x + 392, ty, mark, FONT.GREEN);
+    else if (mark && mark !== "-") ui.text(x + 392, ty, mark, FONT.RED);
     if (ui.clicked(id)) reply(0, String(p.slot + 1));
   });
   const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);

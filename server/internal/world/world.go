@@ -374,6 +374,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		w.sendPets(e)
 		w.sendQuests(e)
+		w.sendPoints(e) // 账号积分（积分商城显示用）
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
@@ -733,6 +734,12 @@ func (w *World) Talk(charID, npcID int) {
 			w.transTalk(p, n)
 		case "ManorSman":
 			w.manorSmanTalk(p, n)
+		case "PointEx":
+			if dist > 2 {
+				return
+			}
+			w.face(p, n)
+			w.pointExTalk(p, n)
 		case "Scheduleman":
 			w.schedulemanTalk(p, n)
 		case "FMWarpMan":

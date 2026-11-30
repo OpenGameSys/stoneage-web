@@ -1,0 +1,128 @@
+// 积分兑换 NPC（额外新功能，原版没有）：渔村（2000）61,67 的"积分兑换"。
+// 对话弹选项窗口：宠物换积分 / 道具换积分（道具换积分先占位）。
+// 宠物换积分：一转 140 级、实际每级成长 6.0 以上的宠物换 1 积分（加到账号上，同账号的角色共用），
+// 选宠窗口里标出每只宠物能不能换，选完二次确认，确认后宠物回收、发积分。
+package world
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+// 积分兑换的窗口编号（npcWindow.seq）
+const (
+	pxMain     = 421 // 主选项：宠物换积分 / 道具换积分
+	pxPetSel   = 422 // 选宠（petselect）
+	pxPetAsk   = 423 // 二次确认
+	pxItemTodo = 424 // 道具换积分：还没开放
+)
+
+// pointExGrowth100 是换积分要的最低实际每级成长（6.0，×100）：每级涨的体腕耐敏总和（与"预计"成长的合计同口径）。
+const pointExGrowth100 = 600
+
+// pointExReward 是每只符合条件的宠物换到的积分。
+const pointExReward = 1
+
+// pointExTalk 是玩家点了"积分兑换"（world.go Talk 的 PointEx case）。
+func (w *World) pointExTalk(p, n *entity) {
+	text := "＜ 积分兑换 ＞\n\n一转140级、实际成长 6.0 以上的宠物换 1 积分。\n积分存在账号上，同账号的角色共用。\n要兑换哪一种？"
+	w.sendWindow(p, n, "select", BtnCancel, pxMain, text+"\n1.宠物换积分\n2.道具换积分")
+}
+
+// pointExReply 是选宠、确认等窗口的回传（npcwindow.go 的 PointEx case 调这里）。
+func (w *World) pointExReply(p, n *entity, win *npcWindow, button int, input string) {
+	cancel := func(text string) { w.sendWindow(p, n, "message", BtnOK, pxItemTodo, text) }
+	switch win.seq {
+	case pxMain: // 主选项：1 宠物换积分、2 道具换积分
+		switch strings.TrimSpace(input) {
+		case "1":
+			w.pointExPetSelect(p, n)
+		case "2":
+			cancel("道具换积分还没开放，敬请期待。")
+		}
+	case pxPetSel: // 选宠：input 是宠物栏编号（从 1 起）
+		i := data.Atoi(strings.TrimSpace(input)) - 1
+		if button == BtnCancel || i < 0 || i >= PetSlots || p.pets.Pets[i] == nil {
+			cancel("没有兑换任何宠物。")
+			return
+		}
+		pet := p.pets.Pets[i]
+		if !w.pointExPetOK(pet) {
+			cancel(fmt.Sprintf("[%s]不符合条件（要一转140级、实际成长 6.0 以上）。", pet.displayName()))
+			return
+		}
+		text := fmt.Sprintf("\n要把[%s]兑换成 %d 积分吗？\n\n宠物会消失，积分加在账号上。", pet.displayName(), pointExReward)
+		w.sendWindow(p, n, "message", BtnYesNo, pxPetAsk, text)
+		p.window.pet = i
+	case pxPetAsk: // 二次确认：回收宠物、发积分
+		if button != BtnYes {
+			cancel("没有兑换任何宠物。")
+			return
+		}
+		w.pointExConvert(p, win.pet)
+	}
+}
+
+// pointExPetSelect 发选宠窗口：text 里按宠物栏顺序带上每只"可换/不可换"，客户端画在选择框里。
+func (w *World) pointExPetSelect(p, n *entity) {
+	marks := make([]string, PetSlots)
+	for i, pet := range p.pets.Pets {
+		if pet == nil {
+			marks[i] = "-"
+			continue
+		}
+		if w.pointExPetOK(pet) {
+			marks[i] = "可换"
+		} else {
+			marks[i] = "不可换"
+		}
+	}
+	w.sendWindow(p, n, "petselect", BtnCancel, pxPetSel, strings.Join(marks, "|"))
+}
+
+// pointExPetOK 是宠物能不能换：一转、140 级、实际每级成长 ≥ 6.0。
+// 实际成长照宠物实际涨出来的算：转生宠物的 Born 是 1 级时的体腕耐敏，
+// 每级成长 ×100 =（现在的体腕耐敏总和 − 1 级时的）÷（等级 − 1），与"预计"（成长率×档次倍率的合计）同口径。
+func (w *World) pointExPetOK(pet *Pet) bool {
+	if pet.Trans != 1 || pet.Level < MaxLevel || pet.Born == nil {
+		return false
+	}
+	n := pet.Level - 1
+	if n <= 0 {
+		return false
+	}
+	born := *pet.Born
+	sum := pet.Vital + pet.Str + pet.Tgh + pet.Dex - born[0] - born[1] - born[2] - born[3]
+	return float64(sum)/float64(n)*100 >= float64(pointExGrowth100) // sum/n 是原始每级成长，×100 与常量比
+}
+
+// pointExConvert 收走宠物、给账号加积分（同账号在线的角色同步最新积分）。
+func (w *World) pointExConvert(p *entity, slot int) {
+	pet := p.pets.Pets[slot]
+	if pet == nil {
+		return
+	}
+	name := pet.displayName()
+	if p.pets.Ride == slot {
+		w.dismount(p)
+	}
+	w.removePet(p, slot)
+	w.petsChanged(p)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	n, err := w.db.AddPoints(ctx, p.char.AccountID, pointExReward)
+	cancel()
+	if err != nil {
+		// 理论上到不了这里（加 1 不会扣成负数），但宠物已经收走了：保守起见还回去（骑乘不自动恢复，与交易收宠一致）
+		p.pets.Pets[slot] = pet
+		w.petsChanged(p)
+		w.sysMsg(p, "发放积分失败，宠物已还给你。", colorRed)
+		return
+	}
+	w.sendPointsToAccount(p.char.AccountID)
+	w.sysMsg(p, fmt.Sprintf("[%s]已兑换成 %d 积分，账号现在共 %d 积分。", name, pointExReward, n), colorYellow)
+	w.log.Info("积分兑换", "char", p.name, "account", p.char.AccountID, "pet", name, "points", n)
+}

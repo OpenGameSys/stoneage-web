@@ -125,6 +125,8 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			w.fmLetterReply(p, n, seq, button, data)
 		case "ManorSman":
 			w.manorSmanReply(p, n, win, button, data)
+		case "PointEx":
+			w.pointExReply(p, n, win, button, data)
 		case "Scheduleman":
 			w.schedulemanReply(p, n, win, button, data)
 		case "FMWarpMan":
