@@ -64,6 +64,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "物品", Cmd: "/gold", Name: "设定石币", Args: []string{"数量"}, Kinds: []string{""}, Defaults: []string{"1000000"}, Hint: "不超过这个转生次数的石币上限"},
 	{Group: "物品", Cmd: "/point", Name: "积分", Args: []string{"角色", "增减"}, Kinds: []string{"player", ""}, Defaults: []string{"", ""},
 		Hint: "不填增减就只查这个角色所属账号的积分；填了就加减（负数扣），积分在账号上、同账号的角色共用"},
+	{Group: "物品", Cmd: "/pointaccount", Name: "账号积分", Args: []string{"账号", "增减"}, Kinds: []string{"", ""}, Defaults: []string{"", ""},
+		Hint: "按账号名直接加减积分（不填增减只查），积分在账号上、同账号的角色共用"},
 	{Group: "物品", Cmd: "/fame", Name: "设定声望", Args: []string{"点数"}, Kinds: []string{""}, Defaults: []string{"1000"}},
 	{Group: "物品", Cmd: "/give", Name: "送道具给人", Args: []string{"角色", "道具", "个数"}, Kinds: []string{"player", "item", ""}, Defaults: []string{"", "", "1"}, Hint: "给这条线路上的别的玩家"},
 	{Group: "物品", Cmd: "/repair", Name: "修好装备", Hint: "身上、道具栏与宠物身上的道具耐久回满"},
@@ -564,37 +566,55 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		default:
 			reply("得到 %s × %d", def.Name, got)
 		}
-	case "/point":
-		// 积分（私服扩展）：存在账号上，同账号的角色共用。/point 角色 只查；/point 角色 增减 加减（负数扣，扣成负数拒绝）。
-		// 第 1 个参数是角色名（可以不在线，按存档查所属账号）；不填就查自己的。
+	case "/point", "/pointaccount":
+		// 积分（私服扩展）：存在账号上，同账号的角色共用。不带增减只查；带增减（负数扣，扣成负数拒绝）。
+		// /point 按"角色名"定位（角色可以不在线，按存档查所属账号；不填就查自己的），
+		// /pointaccount 按"账号名"定位（直接给账号发，不管哪个角色在线）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		var accountID int64
 		var who, account string
-		if len(f) >= 2 {
-			var err error
-			accountID, who, err = w.db.AccountIDOfChar(ctx, f[1])
+		if f[0] == "/pointaccount" {
+			if len(f) < 2 {
+				return usage()
+			}
+			a, err := w.db.AccountByName(ctx, f[1])
 			if err != nil {
-				reply("没有角色 %s", f[1])
+				reply("没有账号 %s", f[1])
 				return true
 			}
+			accountID, account = a.ID, a.Name
+			who = "" // /pointaccount：文案里已带账号名，不再重复
 		} else {
-			accountID = c.AccountID
-			who = c.Name
+			if len(f) >= 2 {
+				var err error
+				accountID, who, err = w.db.AccountIDOfChar(ctx, f[1])
+				if err != nil {
+					reply("没有角色 %s", f[1])
+					return true
+				}
+			} else {
+				accountID = c.AccountID
+				who = c.Name
+			}
+			a, err := w.db.AccountByID(ctx, accountID)
+			if err != nil {
+				reply("查账号失败：%v", err)
+				return true
+			}
+			account = a.Name
 		}
-		a, err := w.db.AccountByID(ctx, accountID)
-		if err != nil {
-			reply("查账号失败：%v", err)
-			return true
-		}
-		account = a.Name
 		if len(f) < 3 { // 只查
 			n, err := w.db.GetPoints(ctx, accountID)
 			if err != nil {
 				reply("查积分失败：%v", err)
 				return true
 			}
-			reply("%s（账号 %s）的积分：%d", who, account, n)
+			if who != "" {
+				reply("%s（账号 %s）的积分：%d", who, account, n)
+			} else {
+				reply("账号 %s 的积分：%d", account, n)
+			}
 			return true
 		}
 		delta, err := strconv.Atoi(f[2])
@@ -607,13 +627,17 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			reply("加减积分失败：%v", err)
 			return true
 		}
-		w.log.Info("GM 加减积分", "gm", e.name, "char", who, "account", account, "delta", delta, "now", n)
+		w.log.Info("GM 加减积分", "gm", e.name, "account", account, "delta", delta, "now", n)
 		verb := "加"
 		if delta < 0 {
 			verb = "扣"
 		}
-		reply("%s（账号 %s）%s了 %d 积分，现在 %d", who, account, verb, abs(delta), n)
-		// 目标在线的话同步一句提示与最新积分
+		if who != "" {
+			reply("%s（账号 %s）%s了 %d 积分，现在 %d", who, account, verb, abs(delta), n)
+		} else {
+			reply("账号 %s %s了 %d 积分，现在 %d", account, verb, abs(delta), n)
+		}
+		// 该账号在线的角色同步一句提示与最新积分
 		for _, p := range w.players {
 			if p.char.AccountID == accountID {
 				gmReply(p, fmt.Sprintf("你的积分%s了 %d，现在 %d。", verb, abs(delta), n))

@@ -51,6 +51,7 @@ func (w *World) MallBuy(charID int, item, count int) {
 			return
 		}
 		total := g.Price * count
+		pointsNow := 0 // 积分购买时扣完的余额（给最后的提示用）
 		if g.Coin { // 石币：存在角色上
 			if e.char.Gold < total {
 				w.sysMsg(e, fmt.Sprintf("石币不够，买 %d 个「%s」要 %d 石币。", count, def.Name, total), colorYellow)
@@ -60,6 +61,7 @@ func (w *World) MallBuy(charID int, item, count int) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			n, err := w.db.AddPoints(ctx, e.char.AccountID, -total)
 			cancel()
+			pointsNow = n
 			if errors.Is(err, store.ErrBadPoints) {
 				w.sysMsg(e, fmt.Sprintf("积分不够，买 %d 个「%s」要 %d 积分（现在 %d）。", count, def.Name, total, n), colorYellow)
 				return
@@ -99,7 +101,9 @@ func (w *World) MallBuy(charID int, item, count int) {
 		}
 		if !g.Coin && bought < count { // 积分按实际买到的退差价（addItem 理论上不会再失败，保险）
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			w.db.AddPoints(ctx, e.char.AccountID, g.Price*(count-bought))
+			if n, err := w.db.AddPoints(ctx, e.char.AccountID, g.Price*(count-bought)); err == nil {
+				pointsNow = n
+			}
 			cancel()
 		}
 		if g.Coin {
@@ -107,6 +111,9 @@ func (w *World) MallBuy(charID int, item, count int) {
 		}
 		if bought < count {
 			w.sysMsg(e, fmt.Sprintf("道具栏空位不够，只买到了 %d 个。", bought), colorYellow)
+		}
+		if !g.Coin { // 积分购买：提示扣了多少、还剩多少（余额同时经 PointInfo 推给客户端）
+			w.sysMsg(e, fmt.Sprintf("花费 %d 积分购买「%s」× %d，剩余 %d 积分。", g.Price*bought, def.Name, bought, pointsNow), colorYellow)
 		}
 		w.itemsChanged(e)
 	})
