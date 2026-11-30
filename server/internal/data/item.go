@@ -92,6 +92,8 @@ type ItemDef struct {
 	NeedStr, NeedDex, NeedTrans, NeedProfession int
 	// 不能寄放（npc_poolitemshop.c：登出消失、丢弃消失、不能宠物邮寄的都不收）
 	DropAtLogout, CanPetMail bool
+	// ExpDays 是限时道具的有效天数（私服扩展：itemset6 栏 106，0 是永久）；获得时算到期时间存进 Item.Due
+	ExpDays int
 	// 加工 / 料理（item_gen.c）：能当材料（ITEM_CANMERGEFROM）、能做出来（ITEM_CANMERGETO）、成分（ITEM_INGNAME0..4 / INGVALUE0..4）
 	CanMergeFrom, CanMergeTo bool
 	Ings                     []Ingredient
@@ -118,6 +120,13 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 			continue
 		}
 		v := func(col int) int { return num(c[col-1], 0) } // 栏位从 1 起，和 getStringFromIndexWithDelim 一致
+		// numAt 是 v 的越界安全版：私服扩展栏（106 有效天数）老数据没有，缺了当 0
+		numAt := func(c []string, col int) int {
+			if col-1 >= len(c) {
+				return 0
+			}
+			return num(c[col-1], 0)
+		}
 		pair := func(col int) [2]int {
 			a, b := v(col), v(col+1)
 			return [2]int{min(a, b), max(a, b)}
@@ -129,6 +138,7 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 			MagicID2: num(c[61], -1), MagicMP2: v(63),
 			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
+			ExpDays: numAt(c, 106),
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}
 
 		for i := 0; i < 8; i++ { // 攻 防 敏 体 气 运 魅 回避：38..53

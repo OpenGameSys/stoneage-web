@@ -627,6 +627,10 @@ export class ItemWindow {
     }
     wrap(it.memo.trim(), FONT.WHITE);
     if (it.params) wrap(`实际 ${it.params}`, FONT.AQUA);
+    if (it.due > 0) { // 限时道具（私服扩展）：显示剩余时间
+      const left = it.due - Math.floor(Date.now() / 1000);
+      wrap(left <= 0 ? "已到期，即将被收回。" : `限时道具：剩 ${Math.floor(left / 86400)}天${Math.floor(left % 86400 / 3600)}小时`, FONT.RED);
+    }
     lines.slice(0, 2).forEach(([l, c], i) => ui.text(wx + 16, wy + 355 + i * 24, l, c)); // 第 3 行会压到"关闭"钮
     if (lines.length > 2) {
       // 窗口里只放得下 2 行：超过时在道具窗口左边另开一个原版样式的窗口列出全部说明

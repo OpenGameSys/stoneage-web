@@ -126,7 +126,7 @@ func (w *World) ItemUse(charID, slot, target int) {
 			}
 		case "ITEM_MysteriousGift", "ITEM_Refresh", "ITEM_Luck", "ITEM_Gold", "ITEM_AddFame", "ITEM_useSkup", "ITEM_useNoenemy",
 			"ITEM_useEncounter", "ITEM_useDeathcounter", "ITEM_useMaxRedSocks", "ITEM_useMaxRedSocksNew", "ITEM_changePetOwner",
-			"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne", "ITEM_NewbieRideGift", "ITEM_usePetBox":
+			"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne", "ITEM_NewbieRideGift", "ITEM_usePetBox", "ITEM_useOtherEditBase", "ITEM_useFrogPetBox":
 			w.useItem2(e, slot, def, pet)
 		case "ITEM_useStatusChange", "ITEM_useStatusRecovery", "ITEM_useCaptureUp", "ITEM_useMRecovery",
 			"ITEM_useImprecate", "ITEM_useRessurect", "ITEM_useFieldChange", "ITEM_firecracker", "ITEM_ResAndDef", "ITEM_useMagic":
@@ -525,6 +525,7 @@ func (w *World) tickPlayers() {
 		}
 		if w.ticks%2 == 0 {
 			w.tickPig(e, false)
+			w.tickDueItems(e) // 限时道具到期回收（不频繁，跟着同一拍查）
 		}
 		if w.ticks%12 == 0 {
 			w.tickPig(e, true)
@@ -538,6 +539,31 @@ func (w *World) tickPlayers() {
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
 		}
+	}
+}
+
+// tickDueItems 收回到期的限时道具（Item.Due，私服扩展）：装备位与道具栏都查，收回后提示。
+// 战斗中不收（e.fight != nil 时跳过）：装备的武器正在用，等打完下一拍再说。
+func (w *World) tickDueItems(e *entity) {
+	if e.fight != nil {
+		return
+	}
+	now := w.now().Unix()
+	changed := false
+	for i, it := range e.inv {
+		if it == nil || it.Due == 0 || now < it.Due {
+			continue
+		}
+		if def := w.game.Items[it.ID]; def != nil {
+			w.sysMsg(e, fmt.Sprintf("限时道具「%s」已到期，被系统收回。", def.Name), colorYellow)
+		} else {
+			w.sysMsg(e, "一件限时道具已到期，被系统收回。", colorYellow)
+		}
+		e.inv[i] = nil
+		changed = true
+	}
+	if changed {
+		w.itemsChanged(e)
 	}
 }
 

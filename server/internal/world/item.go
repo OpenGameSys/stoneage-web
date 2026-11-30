@@ -31,6 +31,8 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+	// Due 是限时道具的到期时间（unix 秒，私服扩展：产生时按道具定义的 ExpDays 算；0 是永久），过了就收回
+	Due int64 `json:"due,omitempty"`
 }
 
 func (it *Item) count() int { return max(1, it.Pile) }
@@ -64,6 +66,9 @@ func (w *World) newItem(def *data.ItemDef) *Item {
 		if r[1] > r[0] {
 			it.Mods[i] += w.rnd.IntN(r[1] - r[0] + 1)
 		}
+	}
+	if def.ExpDays > 0 { // 限时道具：从获得这一刻算到期时间
+		it.Due = w.now().Unix() + int64(def.ExpDays)*86400
 	}
 	return it
 }
@@ -207,6 +212,7 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	if len(def.Ings) == 1 {
 		x.Alch = def.Ings[0].Name
 	}
+	x.Due = int(it.Due) // 限时道具的到期时间（unix 秒，0 永久）
 	return x
 }
 

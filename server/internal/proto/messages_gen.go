@@ -135,6 +135,7 @@ type InvItem struct {
 	Alch         string `json:"alch,omitempty"`
 	Merged       bool   `json:"merged,omitempty"`
 	Jigsaw       string `json:"jigsaw,omitempty"`
+	Due          int    `json:"due,omitempty"`
 }
 
 type BattleEvent struct {

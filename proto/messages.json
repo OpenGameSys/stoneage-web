@@ -419,6 +419,10 @@
    [
     "jigsaw",
     "string"
+   ],
+   [
+    "due",
+    "int"
    ]
   ],
   "BattleEvent": [
