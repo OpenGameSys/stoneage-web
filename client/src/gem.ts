@@ -115,6 +115,9 @@ class GemButton {
     return ui.clicked(id);
   }
 
+  /** 商城图标（图 22885）：积分商城页的占位装饰也用它 */
+  shopIcon(): HTMLCanvasElement | null { return this.shop; }
+
   /** 自动战斗的钮（合成投掷斧头3的图标）：彩色 = 开、灰化 = 关。返回这一帧有没有被点下 */
   autoFrame(ui: Ui, cx: number, cy: number, on: boolean, id: string): boolean {
     const img = this.auto;
