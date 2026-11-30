@@ -9,7 +9,7 @@ export interface MallHost {
   buy(item: number): void;         // MallBuy（服务端按白名单发货）
   chat(text: string): void;        // 本地的提示（服务端也会回一句）
   esc(): boolean;                  // Esc 按着（关窗口）
-  icon(): HTMLCanvasElement | null; // 商城图标（图 22885，按钮与积分商城页共用）
+  icon(): HTMLCanvasElement | null; // 积分商城页的礼盒装饰（图 24307）
 }
 
 const COIN_TAB = "石币商城";
@@ -75,11 +75,11 @@ export class MallWindow {
     }
   }
 
-  /** 积分商城页：暂未开放，用商城图标（图 22885）居中当占位装饰 */
+  /** 积分商城页：暂未开放，用礼盒图（24307，"#元旦礼包"的图标）居中当占位装饰 */
   private pointFrame(x: number, y: number) {
     const ui = this.host.ui;
     const icon = this.host.icon();
-    if (icon) ui.pic(icon, x + W * 32 - Math.round(icon.width / 2), y + 112);
+    if (icon) ui.pic(icon, x + W * 32 - Math.round(icon.width / 2), y + 130);
     ui.text(x + W * 32 - measure("积分商城暂未开放，敬请期待。") / 2, y + 224, "积分商城暂未开放，敬请期待。", FONT.GRAY);
   }
 

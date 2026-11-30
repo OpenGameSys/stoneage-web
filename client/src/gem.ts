@@ -16,6 +16,8 @@ const FEATHER = 24076;
 const CHAT = 22265;
 // 商城（额外新功能）：图标用的是图号 22885（chunk 5 / ix 2405，竖长的挂灯样式，itemset 没有道具用它）
 const SHOP = 22885;
+// 积分商城页的礼盒装饰：用的是道具"#元旦礼包"（ID=22885）的图标号 24307，47×50 礼盒样子
+const GIFT = 24307;
 
 /** 画的位置（置中）：右下角偏左（手机好按），地图上是聊天 ◆ 钮（778,473）的左上方，战斗里也不压指令面板。
  * 五个钮一列纵排（热区 ±24 像素，间距要 ≥48）：恶魔宝石 444、自动战斗 396、强力伴侣 348、羽毛传送 300、商城 252 */
@@ -37,6 +39,7 @@ class GemButton {
   private feather: HTMLCanvasElement | null = null;  // 羽毛传送的图标（精灵的羽毛）
   private chat: HTMLCanvasElement | null = null;     // 聊天记录的图标（皇后写的信）
   private shop: HTMLCanvasElement | null = null;     // 商城的图标（图 22885）
+  private gift: HTMLCanvasElement | null = null;     // 积分商城页的礼盒装饰（图 24307）
 
   async init(assets: Assets) {
     const r = await assets.imageCanvas(GEM);
@@ -59,6 +62,8 @@ class GemButton {
     if (cr) this.chat = cr[0];
     const sr = await assets.imageCanvas(SHOP);
     if (sr) this.shop = sr[0];
+    const gr = await assets.imageCanvas(GIFT);
+    if (gr) this.gift = gr[0];
   }
 
   /** 画在 (cx, cy) 置中；on 为自动遇敌的开关状态。返回这一帧有没有被点下 */
@@ -115,8 +120,11 @@ class GemButton {
     return ui.clicked(id);
   }
 
-  /** 商城图标（图 22885）：积分商城页的占位装饰也用它 */
+  /** 商城图标（图 22885）：积分商城页的占位装饰用的是礼盒图（24307），见 giftIcon */
   shopIcon(): HTMLCanvasElement | null { return this.shop; }
+
+  /** 礼盒图（24307，"#元旦礼包"的图标）：积分商城页的占位装饰 */
+  giftIcon(): HTMLCanvasElement | null { return this.gift; }
 
   /** 自动战斗的钮（合成投掷斧头3的图标）：彩色 = 开、灰化 = 关。返回这一帧有没有被点下 */
   autoFrame(ui: Ui, cx: number, cy: number, on: boolean, id: string): boolean {
