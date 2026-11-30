@@ -1,6 +1,6 @@
 // 商城窗口（额外新功能，原版没有）：右下角的商城按钮打开，仿羽毛传送面板的样式。
-// 上面一排两个 tab：石币商城（默认，0 石币领豪华船生鱼片）、积分商城（暂未开放，先占位）。
-// 点"购买"送 MallBuy（服务端按白名单发货、扣石币），Esc / 关闭钮收起。
+// 上面一排两个 tab：石币商城（0 石币领豪华船生鱼片）、积分商城（福利lv5弓 30 天 10 积分）。
+// 点"购买"送 MallBuy（服务端按白名单发货，石币页扣石币、积分页扣账号积分），Esc / 关闭钮收起。
 import { FONT, measure, type Ui } from "./ui.ts";
 
 export interface MallHost {
@@ -19,6 +19,11 @@ const POINT_TAB = "积分商城";
 // 石币商城的商品清单：[道具号（服务端 mallGoods 的）, 显示名, 价格文字]
 const COIN_GOODS: [number, string, string][] = [
   [12808, "豪华船生鱼片", "0 石币"],
+];
+
+// 积分商城的商品清单（服务端 mallGoods 里 Coin=false 的）
+const POINT_GOODS: [number, string, string][] = [
+  [24151, "福利lv5弓（30天）", "10 积分"],
 ];
 
 const W = 5, H = 6; // 320×288
@@ -76,13 +81,19 @@ export class MallWindow {
     }
   }
 
-  /** 积分商城页：暂未开放，用礼盒图（24307，"#元旦礼包"的图标）居中当占位装饰，下面标注身上的积分 */
+  /** 积分商城页：商品清单，点"购买"按积分扣（账号共用），下面标注当前积分 */
   private pointFrame(x: number, y: number) {
     const ui = this.host.ui;
     ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
-    const icon = this.host.icon();
-    if (icon) ui.pic(icon, x + W * 32 - Math.round(icon.width / 2), y + 130);
-    ui.text(x + W * 32 - measure("积分商城暂未开放，敬请期待。") / 2, y + 224, "积分商城暂未开放，敬请期待。", FONT.GRAY);
+    let ly = y + 102;
+    for (const [item, name, price] of POINT_GOODS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name);
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name);
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      ly += ROW;
+    }
   }
 
   /** 购买：发给服务端（战斗中服务端会拒绝），提示一下（窗口不收起，可以继续买） */
