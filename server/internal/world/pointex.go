@@ -28,9 +28,11 @@ const pointExGrowth100 = 600
 const pointExReward = 1
 
 // pointExTalk 是玩家点了"积分兑换"（world.go Talk 的 PointEx case）。
+// select 窗口的文案首行是选项前的正文行数（客户端 drawNpcWindow 按它算点击回传的选项序号，
+// 同 quiz 的写法）；每行都控制在 40 半角宽以内不折行，行数才对得上。
 func (w *World) pointExTalk(p, n *entity) {
-	text := "＜ 积分兑换 ＞\n\n一转140级、实际成长 6.0 以上的宠物，每只可以换 1 积分。\n积分存在账号上，同账号的角色共用。\n\n请选择要办理的业务："
-	w.sendWindow(p, n, "select", BtnCancel, pxMain, text+"\n1.宠物兑换积分\n2.道具兑换积分（未开放）")
+	text := "6\n＜ 积分兑换 ＞\n\n一转140级、实际成长 6.0 以上\n的宠物每只可换 1 积分，积分存在\n账号上，同账号的角色共用。\n\n1.宠物兑换积分\n2.道具兑换积分（未开放）"
+	w.sendWindow(p, n, "select", BtnCancel, pxMain, text)
 }
 
 // pointExReply 是选宠、确认等窗口的回传（npcwindow.go 的 PointEx case 调这里）。
