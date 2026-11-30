@@ -8,6 +8,7 @@ export interface MallHost {
   gold(): number;                  // 身上的石币
   points(): number;                // 账号积分（同账号的角色共用，PointInfo）
   buy(item: number): void;         // MallBuy（服务端按白名单发货）
+  confirm(text: string, then: (yes: boolean) => void): void; // 二次确认弹窗（app.confirm）
   chat(text: string): void;        // 本地的提示（服务端也会回一句）
   esc(): boolean;                  // Esc 按着（关窗口）
   icon(): HTMLCanvasElement | null; // 积分商城页的礼盒装饰（图 24307）
@@ -72,10 +73,10 @@ export class MallWindow {
     ui.text(x + 28, y + 76, `身上的石币：${this.host.gold()}`, FONT.GRAY);
     let ly = y + 102;
     for (const [item, name, price] of COIN_GOODS) {
-      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name);
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
       ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
-      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
       ly += ROW;
     }
@@ -87,17 +88,25 @@ export class MallWindow {
     ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
     let ly = y + 102;
     for (const [item, name, price] of POINT_GOODS) {
-      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name);
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
       ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
-      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
       ly += ROW;
     }
   }
 
-  /** 购买：发给服务端（战斗中服务端会拒绝），提示一下（窗口不收起，可以继续买） */
-  private buy(item: number, name: string) {
+  /** 购买：积分商城先弹确认框（积分扣了不退，防误点），确定后才发给服务端（战斗中服务端会拒绝）；窗口不收起，可以继续买 */
+  private buy(item: number, name: string, price: string) {
+    if (this.tab === POINT_TAB) {
+      this.host.confirm(`确定要花${price}购买${name}吗？`, (yes) => {
+        if (!yes) return;
+        this.host.chat(`购买${name}…`, FONT.YELLOW);
+        this.host.buy(item);
+      });
+      return;
+    }
     this.host.chat(`购买${name}…`, FONT.YELLOW);
     this.host.buy(item);
   }

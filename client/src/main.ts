@@ -729,6 +729,7 @@ class FieldScreen implements Screen {
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
     warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
     mallBuy: (item) => app.net?.send({ t: "MallBuy", item, count: 1 }),
+    confirm: (text, then) => app.confirm(text, then),
     points: () => points,
     shopIcon: () => gem.shopIcon(),
     giftIcon: () => gem.giftIcon(),
