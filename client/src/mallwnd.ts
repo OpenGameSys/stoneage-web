@@ -69,7 +69,7 @@ export class MallWindow {
       if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name);
       if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
       ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
-      ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name);
       if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
       ly += ROW;
     }

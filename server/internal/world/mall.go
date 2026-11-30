@@ -20,8 +20,10 @@ func (w *World) MallBuy(charID int, item, count int) {
 		if e == nil {
 			return
 		}
+		w.log.Info("商城购买请求", "char", e.char.Name, "item", item, "count", count)
 		price, ok := mallGoods[item]
 		if !ok {
+			w.sysMsg(e, "这件道具不在商城清单里。", colorYellow)
 			return // 不在商城清单里（面板上没有的道具）不发货
 		}
 		if count < 1 || count > 10 {

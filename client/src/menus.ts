@@ -262,7 +262,7 @@ export class Menus {
   }
 
   // 原版 menu.cpp：打开道具窗口时关掉地图（MenuToggleFlag &= ~JOY_CTRL_M），打开地图时关掉道具窗口（&= ~JOY_CTRL_I）
-  toggleItems() { this.items.toggle(); if (this.items.open) this.mapOpen = false; }
+  toggleItems() { this.items.toggle(); if (this.items.open) { this.mapOpen = false; this.mall.close(); } } // 打开道具窗口时把商城窗口收起
 
   // 原版：打开状态（Ctrl+S）、宠物（Ctrl+P）、系统（Esc）窗口时 MenuToggleFlag &= JOY_CTRL_I | JOY_CTRL_M，
   // 只留下道具与地图窗口，其他窗口和战斗结果窗口（BattleResultWndFlag）都关掉，所以这三个窗口互斥
