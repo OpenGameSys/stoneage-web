@@ -119,3 +119,33 @@ func TestPointExConvert(t *testing.T) {
 		t.Fatalf("拒绝后积分应仍 1，实际 %d", n)
 	}
 }
+
+// TestPointExNoPet 没有任何可换宠物时不弹选宠框，直接谈话框说明（有空宠物栏与没宠物两种文案）。
+func TestPointExNoPet(t *testing.T) {
+	w, db, _ := setup(t)
+	c, cl := petOwner(t, w, db, "没宠者", 60, 60)
+	id := int(c.ID)
+	npc := &entity{id: 9, kind: "npc"}
+
+	// 有宠物但全部不合格：说明带了几天宠物、没有一只符合
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Pets[0] = mkPet([4]int{100, 100, 100, 100}, [4]int{308, 308, 308, 308}, 140, 1) // 一转140级但成长不够
+		w.pointExPetSelect(e, npc)
+	})
+	if win, ok := find[*proto.NpcWindow](cl.take()); !ok || win.Kind == "petselect" {
+		t.Fatalf("没有可换宠物时应发说明窗口而不是选宠框：%+v", win)
+	} else if win.Kind != "message" {
+		t.Fatalf("应发 message 说明窗口，实际 %s", win.Kind)
+	}
+
+	// 宠物栏全空：说明没有宠物
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Pets[0] = nil
+		w.pointExPetSelect(e, npc)
+	})
+	if win, ok := find[*proto.NpcWindow](cl.take()); !ok || win.Kind != "message" {
+		t.Fatalf("宠物栏全空应发说明窗口：%+v", win)
+	}
+}

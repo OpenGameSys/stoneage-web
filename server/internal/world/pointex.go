@@ -29,8 +29,8 @@ const pointExReward = 1
 
 // pointExTalk 是玩家点了"积分兑换"（world.go Talk 的 PointEx case）。
 func (w *World) pointExTalk(p, n *entity) {
-	text := "＜ 积分兑换 ＞\n\n一转140级、实际成长 6.0 以上的宠物换 1 积分。\n积分存在账号上，同账号的角色共用。\n要兑换哪一种？"
-	w.sendWindow(p, n, "select", BtnCancel, pxMain, text+"\n1.宠物换积分\n2.道具换积分")
+	text := "＜ 积分兑换 ＞\n\n一转140级、实际成长 6.0 以上的宠物，每只可以换 1 积分。\n积分存在账号上，同账号的角色共用。\n\n请选择要办理的业务："
+	w.sendWindow(p, n, "select", BtnCancel, pxMain, text+"\n1.宠物兑换积分\n2.道具兑换积分（未开放）")
 }
 
 // pointExReply 是选宠、确认等窗口的回传（npcwindow.go 的 PointEx case 调这里）。
@@ -68,8 +68,10 @@ func (w *World) pointExReply(p, n *entity, win *npcWindow, button int, input str
 }
 
 // pointExPetSelect 发选宠窗口：text 里按宠物栏顺序带上每只"可换/不可换"，客户端画在选择框里。
+// 没有任何符合条件（可换）的宠物时不弹选宠框，直接谈话框说明，免得玩家点了没反应。
 func (w *World) pointExPetSelect(p, n *entity) {
 	marks := make([]string, PetSlots)
+	any := false
 	for i, pet := range p.pets.Pets {
 		if pet == nil {
 			marks[i] = "-"
@@ -77,9 +79,24 @@ func (w *World) pointExPetSelect(p, n *entity) {
 		}
 		if w.pointExPetOK(pet) {
 			marks[i] = "可换"
+			any = true
 		} else {
 			marks[i] = "不可换"
 		}
+	}
+	if !any { // 一只可换的都没有：数一下宠物总数，把原因说清楚
+		total := 0
+		for _, pet := range p.pets.Pets {
+			if pet != nil {
+				total++
+			}
+		}
+		if total == 0 {
+			w.sendWindow(p, n, "message", BtnOK, pxItemTodo, "\n你的宠物栏里没有宠物，没法兑换积分。\n\n一转140级、实际成长 6.0 以上的宠物才能换 1 积分。")
+		} else {
+			w.sendWindow(p, n, "message", BtnOK, pxItemTodo, fmt.Sprintf("\n你带着 %d 只宠物，可惜没有一只能兑换积分。\n\n要一转140级、实际成长 6.0 以上才能换，可以在宠物窗口的扩展资料里看「实际」成长。", total))
+		}
+		return
 	}
 	w.sendWindow(p, n, "petselect", BtnCancel, pxPetSel, strings.Join(marks, "|"))
 }
