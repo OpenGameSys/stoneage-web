@@ -267,7 +267,7 @@ func (w *World) petBox(e *entity, slot int, def *data.ItemDef) {
 
 // frogPetBox 是 ITEM_useFrogPetBox（额外新功能，里昂蛙骑宠宝箱）：argument 是"敌人编号[|证书道具ID]"，
 // 用掉后得到一只 1 级宠物和一张骑宠证（argument 只写敌人编号时给里昂蛙骑宠证 32806，RIDE_PET25；
-// 写两个参数时（白金飞骑宠套装宝箱 32809）给第二参数指定的证书）。
+// 写两个参数时（白金飞骑宠套装宝箱 32809）给第二参数指定的证书；写 0 不给证书——金色加格宝箱 32811）。
 // 宠物与道具任一处放不下都不用掉（petBox 的极品成长做法）。
 func (w *World) frogPetBox(e *entity, slot int, def *data.ItemDef) {
 	arg := strings.Split(def.Argument, "|")
@@ -276,17 +276,32 @@ func (w *World) frogPetBox(e *entity, slot int, def *data.ItemDef) {
 		w.sysMsg(e, "宝箱坏了，什么也没有。", colorWhite)
 		return
 	}
-	// 骑宠证放不下先退出（宠物不生成，宝箱不用掉）；证书 ID 可由第二个参数指定，默认里昂蛙骑宠证
+	// 骑宠证放不下先退出（宠物不生成，宝箱不用掉）；证书 ID 可由第二个参数指定，默认里昂蛙骑宠证；
+	// 第二参数是 0 时不给证书（金色加格宝箱 32811：只给宠）
 	certID := 32806
 	if len(arg) > 1 {
 		certID = data.Atoi(arg[1])
 	}
-	cert := w.game.Items[certID]
+	var cert *data.ItemDef
+	if certID > 0 {
+		cert = w.game.Items[certID]
+		if cert == nil {
+			w.sysMsg(e, "宝箱坏了，什么也没有。", colorWhite)
+			return
+		}
+	}
 	free := -1
+	needFree := 1 // 宠物要的空位之外，证书还要占一格
+	if cert != nil {
+		needFree = 2
+	}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ { // 证书要放背包（格 9 起），装备格不放
 		if e.inv[i] == nil {
-			free = i
-			break
+			needFree--
+			if needFree == 0 {
+				free = i
+				break
+			}
 		}
 	}
 	if free < 0 {
@@ -296,15 +311,48 @@ func (w *World) frogPetBox(e *entity, slot int, def *data.ItemDef) {
 	pet := w.petFromEnemy(en)
 	pet.Owner = e.char.ID // 开出来的 MM 要记到开箱人名下（transTalk 查 Owner）
 	pet.VariableAI = battle.MaxVariableAI // 宝箱开的宠直接忠诚满 100（新人买了就能骑，不用再喂忠诚）
+	// 成长拉满（额外新功能）：ALLOCPOINT 固定为模板 + boxGrow，初始三维按同样的配比重算，不再随机。
+	// 配比按模板调过，让宠物窗口的预计总成长（攻+防+敏+血成长/100，扩展资料的预计倍率取中值 4.75）
+	// 都是 5.10：里昂蛙（Base 38/29/34/13）+ [2,1,1,2] = 40/30/35/15，白金飞（Base 24/31/20/30）+
+	// [2,1,1,0] = 26/32/21/30，金色加格（Base 31/37/15/17）+ [-5,-1,-11,26] = 26/36/4/43
+	// （攻 2.10、防 0.74、敏 2.16、血 9.7，攻 2.1、敏高，分布参考奇宝的攻敏型），火蒙奇
+	// （Base 26/33/18/29）+ [0,9,0,-6] = 26/42/18/23（攻 2.41、防 1.38、敏 1.21、血 9.7，
+	// 分布参考邦奇诺（红人龙）4.93 的形状，差值补到攻击上）。
+	// boxGrow 是加在 Base 上的增量，可为负。
+	if t := w.game.Battle.Temps[en.TempNo]; t != nil {
+		grow := float64(en.LvMin-1)*float64(t.LvUpPoint) + float64(t.InitNum)
+		boxGrow := [4]int{2, 1, 1, 2} // 里昂蛙
+		switch t.Base {
+		case [4]int{24, 31, 20, 30}: // 白金飞
+			boxGrow = [4]int{2, 1, 1, 0}
+		case [4]int{31, 37, 15, 17}: // 金色加格
+			boxGrow = [4]int{-5, -1, -11, 26}
+		case [4]int{26, 33, 18, 29}: // 火蒙奇
+			boxGrow = [4]int{0, 9, 0, -6}
+		}
+		for i, add := range boxGrow {
+			pet.Alloc[i] = t.Base[i] + add
+		}
+		pet.Vital = int(grow * float64(pet.Alloc[0]))
+		pet.Str = int(grow * float64(pet.Alloc[1]))
+		pet.Tgh = int(grow * float64(pet.Alloc[2]))
+		pet.Dex = int(grow * float64(pet.Alloc[3]))
+		pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
+		pet.HP = w.petMaxHP(pet)
+	}
 	if w.addPet(e, pet) < 0 {
 		w.sysMsg(e, "宠物栏的空位不够！", colorYellow)
 		return
 	}
 	w.useUp(e, slot) // 先扣宝箱（道具栏腾出了正好一格）
-	e.inv[free] = w.newItem(cert)
+	msg := fmt.Sprintf("获得一只%s（Lv%d）！", pet.Name, pet.Level)
+	if cert != nil {
+		e.inv[free] = w.newItem(cert)
+		msg = fmt.Sprintf("获得一只%s（Lv%d）和【%s】！", pet.Name, pet.Level, cert.Name)
+	}
 	w.itemsChanged(e)
 	w.petsChanged(e)
-	w.sysMsg(e, fmt.Sprintf("获得一只%s（Lv%d）和【%s】！", pet.Name, pet.Level, cert.Name), colorYellow)
+	w.sysMsg(e, msg, colorYellow)
 }
 
 // giveGift：礼物（ITEM_makeItemAndRegist + CHAR_addItemSpecificItemIndex）；放不下时袜子照样没了。

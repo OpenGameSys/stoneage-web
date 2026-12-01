@@ -64,3 +64,16 @@ graphicname=16018
 name=积分兑换
 enemy=npcgen_pointex|
 }
+# 兜恺兑换（渔村 61,69，积分兑换旁边）：铜矿×3 兑铜兜1，×2 一路升到铜兜3；
+# 铜兜3×2 分两支：苍绿之兜1（防高）/ 湛蓝之兜1（HP），各自 ×2 升到 3 阶
+{
+floorid=2000
+borncorner=61,69,61,69
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=兜恺兑换
+enemy=npcgen_helmex|
+}

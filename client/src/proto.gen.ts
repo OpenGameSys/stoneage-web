@@ -82,7 +82,8 @@ export interface C2SLogout { t: "Logout"; }
 export interface C2SClonePartner { t: "ClonePartner"; }
 export interface C2SWarpPanel { t: "WarpPanel"; target: string; }
 export interface C2SMallBuy { t: "MallBuy"; item: number; count: number; }
-export type C2S = C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2SSetStayEncount | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SQuestTake | C2SWarpRouteReq | C2SGmDetailReq | C2SLogout | C2SClonePartner | C2SWarpPanel | C2SMallBuy;
+export interface C2SAttrReset { t: "AttrReset"; earth: number; water: number; fire: number; wind: number; }
+export type C2S = C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2SSetStayEncount | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SQuestTake | C2SWarpRouteReq | C2SGmDetailReq | C2SLogout | C2SClonePartner | C2SWarpPanel | C2SMallBuy | C2SAttrReset;
 export type C2SType = C2S["t"];
 
 export interface S2CFlags { t: "Flags"; flags: number; }
@@ -127,7 +128,7 @@ export interface S2CLineSelected { t: "LineSelected"; id: number; name: string; 
 export interface S2CCharListResult { t: "CharListResult"; chars: CharSummary[]; maxChars: number; }
 export interface S2CCharCreateResult { t: "CharCreateResult"; ok: boolean; message: string; id: number; }
 export interface S2CSelf { t: "Self"; id: number; name: string; sprite: number; }
-export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; hometown: number; trans: number; points: number; detail: string[]; }
+export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; baseAttrs: number[]; hometown: number; trans: number; points: number; detail: string[]; }
 export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; }
 export interface S2CMapData { t: "MapData"; floor: number; x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; ver: string; }
 export interface S2CNpcList { t: "NpcList"; floor: number; npcs: NpcPos[]; }
@@ -216,7 +217,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   CharListResult: [["chars","A:CharSummary"],["maxChars","i"]],
   CharCreateResult: [["ok","b"],["message","s"],["id","i"]],
   Self: [["id","i"],["name","s"],["sprite","i"]],
-  Status: [["name","s"],["face","i"],["level","i"],["exp","i"],["nextExp","i"],["hp","i"],["maxHp","i"],["mp","i"],["maxMp","i"],["atk","i"],["def","i"],["agi","i"],["charm","i"],["dp","i"],["vital","i"],["str","i"],["tgh","i"],["dex","i"],["attrs","a"],["hometown","i"],["trans","i"],["points","i"],["detail","a"]],
+  Status: [["name","s"],["face","i"],["level","i"],["exp","i"],["nextExp","i"],["hp","i"],["maxHp","i"],["mp","i"],["maxMp","i"],["atk","i"],["def","i"],["agi","i"],["charm","i"],["dp","i"],["vital","i"],["str","i"],["tgh","i"],["dex","i"],["attrs","a"],["baseAttrs","a"],["hometown","i"],["trans","i"],["points","i"],["detail","a"]],
   EnterFloor: [["floor","i"],["name","s"],["palette","i"],["width","i"],["height","i"],["x","i"],["y","i"],["dir","i"],["step","i"],["mapVer","s"]],
   MapData: [["floor","i"],["x1","i"],["y1","i"],["x2","i"],["y2","i"],["tiles","a"],["objs","a"],["walk","s"],["ver","s"]],
   NpcList: [["floor","i"],["npcs","A:NpcPos"]],

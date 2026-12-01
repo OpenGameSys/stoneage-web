@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -300,6 +301,25 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 // addExp 是提升学习经验的能力（CHAR_WORKITEM_ADDEXP / ADDEXPTIME），存在 characters.addexp。
 type addExp struct{ power, secs int }
 
+// JSON 存取用 "power,secs" 字符串（与 characters.addexp 栏位同格式）；空效果存 null。
+// 早期版本把空效果写成 {}（小写字段 marshal 成空对象），读回来要当作没有效果。
+func (a addExp) MarshalJSON() ([]byte, error) {
+	if a.secs <= 0 {
+		return []byte("null"), nil
+	}
+	return []byte(`"` + a.String() + `"`), nil
+}
+
+func (a *addExp) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		*a = addExp{} // null / {} / 其它不是字符串的：当作没有效果（旧存档可能是 {}）
+		return nil
+	}
+	*a = parseAddExp(s)
+	return nil
+}
+
 func parseAddExp(s string) addExp {
 	p, t, _ := strings.Cut(s, ",")
 	return addExp{data.Atoi(p), data.Atoi(t)}
@@ -329,6 +349,16 @@ func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	}
 	name := e.char.Name
 	if pet != nil {
+		// 宠物经验丹（H5 额外新功能）：效果存在宠物档案上，战斗结算时用宠物自己的加成
+		if power == pet.AddExp.power {
+			minutes += pet.AddExp.secs / 60
+		}
+		if minutes >= 172800 {
+			w.sysMsg(e, "经验丹累计时间及效果已达上限。", colorYellow)
+			return
+		}
+		pet.AddExp = addExp{power, minutes * 60}
+		w.petsChanged(e)
 		name = pet.displayName()
 	} else {
 		if power == e.addExp.power {

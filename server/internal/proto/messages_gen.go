@@ -694,6 +694,15 @@ type MallBuy struct {
 
 func (*MallBuy) MsgType() string { return "MallBuy" }
 
+type AttrReset struct {
+	Earth int `json:"earth,omitempty"`
+	Water int `json:"water,omitempty"`
+	Fire  int `json:"fire,omitempty"`
+	Wind  int `json:"wind,omitempty"`
+}
+
+func (*AttrReset) MsgType() string { return "AttrReset" }
+
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
 }
@@ -1004,29 +1013,30 @@ type Self struct {
 func (*Self) MsgType() string { return "Self" }
 
 type Status struct {
-	Name     string   `json:"name,omitempty"`
-	Face     int      `json:"face,omitempty"`
-	Level    int      `json:"level,omitempty"`
-	Exp      int      `json:"exp,omitempty"`
-	NextExp  int      `json:"nextExp,omitempty"`
-	HP       int      `json:"hp,omitempty"`
-	MaxHp    int      `json:"maxHp,omitempty"`
-	Mp       int      `json:"mp,omitempty"`
-	MaxMp    int      `json:"maxMp,omitempty"`
-	Atk      int      `json:"atk,omitempty"`
-	Def      int      `json:"def,omitempty"`
-	Agi      int      `json:"agi,omitempty"`
-	Charm    int      `json:"charm,omitempty"`
-	DP       int      `json:"dp,omitempty"`
-	Vital    int      `json:"vital,omitempty"`
-	Str      int      `json:"str,omitempty"`
-	Tgh      int      `json:"tgh,omitempty"`
-	Dex      int      `json:"dex,omitempty"`
-	Attrs    []int    `json:"attrs,omitempty"`
-	Hometown int      `json:"hometown,omitempty"`
-	Trans    int      `json:"trans,omitempty"`
-	Points   int      `json:"points,omitempty"`
-	Detail   []string `json:"detail,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Face      int      `json:"face,omitempty"`
+	Level     int      `json:"level,omitempty"`
+	Exp       int      `json:"exp,omitempty"`
+	NextExp   int      `json:"nextExp,omitempty"`
+	HP        int      `json:"hp,omitempty"`
+	MaxHp     int      `json:"maxHp,omitempty"`
+	Mp        int      `json:"mp,omitempty"`
+	MaxMp     int      `json:"maxMp,omitempty"`
+	Atk       int      `json:"atk,omitempty"`
+	Def       int      `json:"def,omitempty"`
+	Agi       int      `json:"agi,omitempty"`
+	Charm     int      `json:"charm,omitempty"`
+	DP        int      `json:"dp,omitempty"`
+	Vital     int      `json:"vital,omitempty"`
+	Str       int      `json:"str,omitempty"`
+	Tgh       int      `json:"tgh,omitempty"`
+	Dex       int      `json:"dex,omitempty"`
+	Attrs     []int    `json:"attrs,omitempty"`
+	BaseAttrs []int    `json:"baseAttrs,omitempty"`
+	Hometown  int      `json:"hometown,omitempty"`
+	Trans     int      `json:"trans,omitempty"`
+	Points    int      `json:"points,omitempty"`
+	Detail    []string `json:"detail,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }
@@ -1363,6 +1373,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &WarpPanel{}
 	case "MallBuy":
 		m = &MallBuy{}
+	case "AttrReset":
+		m = &AttrReset{}
 	default:
 		return nil, fmt.Errorf("未知消息类型 %q", head.T)
 	}

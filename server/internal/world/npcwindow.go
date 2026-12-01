@@ -113,6 +113,8 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			w.towerReply(p, n, win, button)
 		case "UpgradeMan":
 			w.upgradeReply(p, n, win, button, data)
+		case "HelmEx":
+			w.helmExReply(p, n, win, button, data)
 		case "Quiz":
 			w.quizReply(p, n, win, button, data)
 		case "ItemchangeMan":

@@ -705,6 +705,8 @@ func (w *World) Talk(charID, npcID int) {
 			w.towerTalk(p, n, n.npc.Function)
 		case "UpgradeMan":
 			w.upgradeTalk(p, n)
+		case "HelmEx":
+			w.helmExTalk(p, n)
 		case "Quiz":
 			if dist > 2 {
 				return

@@ -74,6 +74,13 @@ const SPIRIT_LINKS: [string, string, string][] = [
   ["ore.xuanhuang", "玄黄洞窟（风灵石·黄人龙）", "风60"],
 ];
 
+// 材料页：矿区挖矿（额外新功能）。落点是矿区（10601）东南角的专属矿区，
+// 每场战斗固定出 3 只骷髅龙（130-140 级）+ 2 只狂怒的海盗（120 级），只机率掉铜矿。
+const MAT_TAB = "材料";
+const MAT_LINKS: [string, string, string][] = [
+  ["mat.kuang", "矿区挖矿（铜矿）", "120-140"],
+];
+
 export class WarpWindow {
   open = false;
   private tab = LEVEL_TAB;
@@ -97,7 +104,7 @@ export class WarpWindow {
     ui.text(x + W * 32 - 32, y + 16, "精灵的羽毛", FONT.YELLOW);
     // 分类
     let tx = x + 28;
-    for (const g of [LEVEL_TAB, TOWN_TAB, ORE_TAB]) {
+    for (const g of [LEVEL_TAB, TOWN_TAB, ORE_TAB, MAT_TAB]) {
       const on = g === this.tab;
       if (ui.text(tx, y + 44, g, on ? FONT.YELLOW : FONT.AQUA, `warp-g-${g}`) && !on) {
         this.tab = g;
@@ -110,6 +117,7 @@ export class WarpWindow {
     ui.box(x + 24, y + 66, x + W * 64 - 24, y + 67, "rgba(255,255,255,0.25)", true);
     if (this.tab === TOWN_TAB) this.townFrame(x, y);
     else if (this.tab === ORE_TAB) this.oreFrame(x, y);
+    else if (this.tab === MAT_TAB) this.matFrame(x, y);
     else this.levelFrame(x, y);
     if (ui.text(x + W * 32 - 28, y + H * 48 - 36, "关　闭", FONT.AQUA, "warp-close")) this.close();
   }
@@ -170,6 +178,25 @@ export class WarpWindow {
       ui.text(x + W * 64 - LV_RIGHT - measure(lv), ly, lv, FONT.YELLOW);
       ly += ROW;
     }
+  }
+
+  /** 材料页：矿区挖矿（固定出骷髅龙×3 + 狂怒的海盗×2，掉铁·铜矿） */
+  private matFrame(x: number, y: number) {
+    const ui = this.host.ui;
+    ui.text(x + 28, y + 76, "打这些怪掉金属系的矿石材料。", FONT.GRAY);
+    let ly = y + 102;
+    for (const [key, name, lv] of MAT_LINKS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `warp-${key}`)) this.go(key, name);
+      if (ui.hovered(`warp-${key}`)) this.host.ui.bottomLine = `${name}（${lv}）：点这里传送过去。`;
+      ui.text(x + W * 64 - LV_RIGHT - measure(lv), ly, lv, FONT.YELLOW);
+      ly += ROW;
+    }
+    ly += 6;
+    ui.text(x + 28, ly, "矿区深处：骷髅龙×3（130-140级）+ 狂怒的海盗×2（120级）", FONT.AQUA);
+    ly += ROW;
+    ui.text(x + 40, ly, "每只 0.4% 机率掉落铜矿", FONT.WHITE);
+    ly += ROW;
+    ui.text(x + 40, ly, "炼成铜块后可在火城加工铜铠·铜兜", FONT.GRAY);
   }
 
   /** 传送：发给服务端（战斗中服务端会拒绝），提示并收起面板 */

@@ -49,7 +49,7 @@ var npcFunctions = map[string]string{"npcgen_man": "TownPeople", "npcgen_signboa
 	"npcgen_dengon": "Dengon", "bankman": "Bankman", "npcgen_charm": "Charm", "luckyman": "LuckyMan", "npcgen_janken": "Janken",
 	"bus": "Bus", "airplane": "Airplane", "npc_transmigration": "Transmigration",
 	"npcgen_tower": "TowerEntry", "npcgen_towerreward": "TowerReward",
-	"npcgen_upgrade": "UpgradeMan", "npcgen_npcenemy": "NPCEnemy", "npcgen_pointex": "PointEx"}
+	"npcgen_upgrade": "UpgradeMan", "npcgen_npcenemy": "NPCEnemy", "npcgen_pointex": "PointEx", "npcgen_helmex": "HelmEx"}
 
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
 var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
@@ -58,7 +58,7 @@ var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "Window
 	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "Riderman": true, "Duelranking": true,
 	"Familyman": true, "FmDengon": true, "FmLetter": true, "FmHealer": true,
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
-	"Transmigration": true, "PointEx": true}
+	"Transmigration": true, "PointEx": true, "HelmEx": true}
 
 // loadTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
 func loadTemplates(dir string) map[string]string {

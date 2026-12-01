@@ -12,6 +12,11 @@ type EnemySpec struct {
 	Temp     *data.EnemyTemp
 	Level    int
 	DropRate float64 // 战利品机率的倍率（世界的 rules.dropRate），0 当作 1
+	// 固定掉落（额外新功能，矿区挖矿用）：不为 0 时这只敌人只掉这一件道具（千分比机率），不用敌人表里的掉落清单
+	FixDropItem int
+	FixDropProb int
+	// StatScale 是基本状态的倍率（额外新功能）：1 正常，0.5 减半（矿区挖矿的 130+ 级怪减半，不然玩家打不动）
+	StatScale float64
 }
 
 // wpick 是原版按权重挑一项的写法：r = RAND(0, 总和-1)，依次累加，权重不为 0 且 r 落在累计值以内就选它，否则落到最后一项。
@@ -41,6 +46,22 @@ func wpick(rnd *rand.Rand, w []int) int {
 // 才会出现，转生打四灵石的前置太麻烦，这里放开）。
 var appearFree = map[int]bool{830: true, 831: true, 832: true, 833: true}
 
+// fixedGroups 是固定出场的队伍（额外新功能）：组 ID → [敌人 ID]数量 逐只照清单出，不随机抽
+// （矿区挖矿 group 1582：必出 3 只 140骷髅龙 + 2 只 140狂怒的海盗，等级也固定，
+// 每只都只机率掉铜矿——矿区是挖矿玩法，产量不能按野外的千分之几来；
+// 数值减半，130+ 级的野怪按原数值玩家打不动）。
+var fixedGroups = map[int]struct {
+	enemies map[int]int // 敌人 ID → 数量
+	level   int         // 0 用敌人的 LvMin..LvMax 随机
+	drop    [2]int      // 固定掉落 [道具 ID, 千分比]，0 表示没有
+	scale   float64     // 基本状态倍率，0 当作 1
+}{
+	// 矿区挖矿：必出 3 只 130 骷髅龙 + 2 只 120 狂怒的海盗，只机率掉铜矿，数值 0.6
+	1582: {enemies: map[int]int{1933: 3, 2758: 2}, level: 130, drop: [2]int{20235, 4}, scale: 0.6},
+	// 波拉岛雷龙（组 780，区域 659/660/661）：固定 5 只 140 布林帖斯（敌人表"LV120"实际是 140），属性不缩放
+	780: {enemies: map[int]int{1512: 5}, level: 140},
+}
+
 // PickEnemies 是 ENEMY_getEnemy：先按权重选一支队伍，再决定出场数量（1..区域上限，且不超过队伍里各敌人上限之和），
 // 然后按权重逐只抽敌人，同种敌人不超过它的 CreateMax。队伍的 GROUP_APPEARBYITEMID / NOTAPPEARBYITEMID：
 // 遇敌的人身上（含装备）有那件道具才出现 / 就不出现；has 是 nil 时当作身上什么都没有。
@@ -59,6 +80,25 @@ func PickEnemies(bd *data.BattleData, area *data.EncountArea, rnd *rand.Rand, ha
 		return nil
 	}
 	g := groups[wpick(rnd, gw)]
+
+	if fx, ok := fixedGroups[g.ID]; ok { // 固定队伍：照清单出，不随机
+		var out []EnemySpec
+		for id, n := range fx.enemies {
+			e := bd.Enemies[id]
+			if e == nil {
+				continue
+			}
+			for i := 0; i < n; i++ {
+				lv := e.LvMin + rnd.IntN(e.LvMax-e.LvMin+1)
+				if fx.level > 0 { // 想要的等级钳在敌人自身的等级范围内
+					lv = min(e.LvMax, max(e.LvMin, fx.level))
+				}
+				out = append(out, EnemySpec{Enemy: e, Temp: bd.Temps[e.TempNo], Level: lv,
+					FixDropItem: fx.drop[0], FixDropProb: fx.drop[1], StatScale: fx.scale})
+			}
+		}
+		return out
+	}
 
 	var es []*data.Enemy
 	var ew []int
@@ -167,6 +207,9 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 	}
 	grow := float64((s.Level-1)*t.LvUpPoint + t.InitNum)
 	vit, str, tgh, dex := grow*float64(base[0]), grow*float64(base[1]), grow*float64(base[2]), grow*float64(base[3])
+	if s.StatScale > 0 && s.StatScale != 1 { // 基本状态整体缩放（矿区挖矿等额外玩法用）
+		vit, str, tgh, dex = vit*s.StatScale, str*s.StatScale, tgh*s.StatScale, dex*s.StatScale
+	}
 	d := Derive(vit, str, tgh, dex)
 	f := &Fighter{Slot: slot, Name: t.Name, Sprite: t.Image, Level: s.Level, HP: d.HP, MaxHP: d.HP,
 		Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: t.Attr, Tactics: s.Enemy.Tactics, Rare: max(0, t.Rare),
@@ -183,14 +226,19 @@ func NewEnemy(s EnemySpec, slot int, skills map[int]*data.Skill, rnd *rand.Rand)
 		Slot: t.Slot, LimitLevel: t.LimitLevel, Skills: t.Skills, Critical: t.Critical, Counter: t.Counter,
 		Capture: s.Enemy.PetFlag != 0, Get: t.Get}
 	// ENEMY_createEnemy：身上的道具按千分比机率产生（_FIX_ITEMPROB：RAND(0,999) < 机率）
-	for i, id := range s.Enemy.Items {
-		p := s.Enemy.ItemProbs[i]
-		if s.DropRate > 0 && s.DropRate != 1 {
-			p = int(float64(p) * s.DropRate)
+	if s.FixDropItem != 0 { // 固定掉落：只掉这一件（矿区挖矿的骷髅龙 / 海盗只掉铜矿）
+		if s.FixDropProb > 0 && rnd.IntN(1000) < s.FixDropProb {
+			f.Drops = append(f.Drops, s.FixDropItem)
 		}
-		if p > 0 && id > 0 && rnd.IntN(1000) < p {
-
-			f.Drops = append(f.Drops, id)
+	} else {
+		for i, id := range s.Enemy.Items {
+			p := s.Enemy.ItemProbs[i]
+			if s.DropRate > 0 && s.DropRate != 1 {
+				p = int(float64(p) * s.DropRate)
+			}
+			if p > 0 && id > 0 && rnd.IntN(1000) < p {
+				f.Drops = append(f.Drops, id)
+			}
 		}
 	}
 	f.Weapon = -1

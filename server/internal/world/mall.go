@@ -74,7 +74,7 @@ func (w *World) MallBuy(charID int, item, count int) {
 				return
 			}
 			defer w.sendPointsToAccount(e.char.AccountID) // 扣完给同账号在线的角色推最新积分
-		}
+		} // g.Price==0 且非石币：福利商城免费领取，不扣任何货币
 		free := 0
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			if e.inv[i] == nil {

@@ -85,6 +85,9 @@ type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesn
   | { kind: "npc"; win: S2CNpcWindow; lines: string[] } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
 
+/** 有没有模态弹窗开着（确认框 / NPC 窗口 / 商店等）：别的窗口（如商城）用它把自己隐藏，免得叠在弹窗下面 */
+export function modalOpen(): boolean { return modal != null; }
+
 // 道具店（shop.ts）：回传照 NPC 窗口的 NpcWindowReply，data 是原版的字串
 const BAG_SLOTS = 45, EQUIP_SLOTS = 9;
 addEventListener("pagehide", (e) => { field?.saveSeen(); if (!e.persisted) renderer.dispose(); }); // 真的关掉页面时交还显存
@@ -135,10 +138,20 @@ function drawModal() {
       (data) => app.net?.send({ t: "NpcWindowReply", id: w.id, seq: w.seq, button: 0, data }));
     if (!petSkillShop.open) modal = null;
   } else {
-    ui.image(CG.COMMON_WIN_YORO, 400, 300);
-    ui.text(400 - measure(modal.text) / 2, 260, modal.text, FONT.WHITE);
-    const yes = ui.button(CG.COMMON_YES_BTN, 400, 300, "modal-yes"), no = ui.button(CG.COMMON_NO_BTN, 400, 300, "modal-no");
-    if (yes || no) { const then = modal.then; modal = null; then(yes); }
+    // 是/否确认框：仿 msg 的九宫格小窗居中（原来那张 52×90 的图和两个按钮都画在 (400,300)，
+    // 会跟商城等居中窗口叠在一起，是/否两个按钮也互相重叠）
+    const lines = npcWindowLines(modal.text, 36);
+    const width = Math.max(...lines.map((l) => measure(l)), measure("确　定　　取　消"));
+    const w = Math.max(3, Math.floor(width / 64) + 2), h = Math.max(2, Math.ceil((lines.length * 30 + 40) / 48));
+    const x = Math.floor((800 - w * 64) / 2), y = Math.floor((600 - h * 48) / 2);
+    ui.window(x, y, w, h);
+    lines.forEach((l, j) => ui.text(x + (w * 64 - measure(l)) / 2, y + j * 30 + 30, l, FONT.WHITE));
+    const btnY = y + lines.length * 30 + 26;
+    const yes = ui.textButton(x + w * 32 - measure("确　定") - 12, btnY, "确　定", FONT.YELLOW, "modal-yes");
+    const no = ui.textButton(x + w * 32 + 12, btnY, "取　消", FONT.AQUA, "modal-no");
+    if (yes || no || keyPressed.has("Enter") || keyPressed.has("Escape")) {
+      const then = modal.then; modal = null; then(yes);
+    }
   }
 }
 
@@ -696,6 +709,7 @@ class FieldScreen implements Screen {
     chat,
     returnHome: () => app.net?.send({ t: "ReturnHome" }),
     statUp: (stat) => app.net?.send({ t: "StatUp", stat }),
+    attrReset: (earth, water, fire, wind) => app.net?.send({ t: "AttrReset", earth, water, fire, wind }),
     itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
     itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
     magicUse: (slot, target) => { audio.se(100); app.net?.send({ t: "MagicUse", slot, target }); },
@@ -730,6 +744,7 @@ class FieldScreen implements Screen {
     warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
     mallBuy: (item) => app.net?.send({ t: "MallBuy", item, count: 1 }),
     confirm: (text, then) => app.confirm(text, then),
+    modalOpen: () => modalOpen(),
     points: () => points,
     shopIcon: () => gem.shopIcon(),
     giftIcon: () => gem.giftIcon(),

@@ -546,6 +546,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.WarpPanel(id, m.Target)
 	case *proto.MallBuy:
 		w.MallBuy(id, m.Item, m.Count)
+	case *proto.AttrReset:
+		w.AttrReset(id, m.Earth, m.Water, m.Fire, m.Wind)
 	case *proto.CardExchange:
 		w.CardExchange(id)
 	case *proto.CardDelete:

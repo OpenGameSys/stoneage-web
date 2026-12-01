@@ -299,6 +299,16 @@ export class PetWindow {
       const sum = (v: number[]) => v[0] + v[1] + v[2] + v[3] / 4; // 血大约是其他的 4 倍
       lines.push([`实际 ${four(ex.real, f)}`, sum(ex.real) >= sum(ex.grow) ? FONT.GREEN : FONT.RED]);
     } else lines.push(["实际 （捕获后还没升过级）", FONT.GRAY]);
+    // 总成长 = 攻 + 防 + 敏 + 血成长/100（血成长按显示值再除 100 折回一位小数量级）；
+    // 实际比预计好的绿字、差的红字
+    const total = (v: number[]) => (v[0] + v[1] + v[2] + v[3] / 100) / 100;
+    if (ex.grow.length === 4) {
+      const gt = total(ex.grow);
+      if (ex.real.length === 4) {
+        const rt = total(ex.real);
+        lines.push([`总成长 预计 ${gt.toFixed(2)}　实际 ${rt.toFixed(2)}`, rt >= gt ? FONT.GREEN : FONT.RED]);
+      } else lines.push([`总成长 预计 ${gt.toFixed(2)}`, FONT.AQUA]);
+    }
     if (ex.init.length === 4) lines.push([`1 级 ${four(ex.init, (v) => String(v))}`, FONT.WHITE]);
     lines.push([`抗性 ${["毒", "麻", "眠", "石", "醉", "乱"].map((n, i) => `${n}${ex.resist[i] ?? 0}`).join(" ")}`, FONT.WHITE]);
     lines.push([`会心 ${ex.critical}　反击 ${ex.counter}　稀有 ${ex.rare}`, FONT.WHITE]);

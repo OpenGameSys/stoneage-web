@@ -84,6 +84,8 @@ var gmMenu = []proto.GmItem{
 		Hint: "升级时的成长倍率：0 是 4.5~5.0 倍，5 是 5.5~6.0 倍"},
 	{Group: "宠物", Cmd: "/petdel", Name: "删除宠物", Args: []string{"宠物"}, Kinds: []string{"pet"}, Hint: "直接从宠物栏拿掉（骑着的会先下来）"},
 	{Group: "宠物", Cmd: "/learnride", Name: "骑乘等级", Args: []string{"可骑等级"}, Kinds: []string{"opt:40|80|120|200"}, Defaults: []string{"200"}, Hint: "骑乘训练师的课程：能骑几级以下的宠物"},
+	{Group: "战斗", Cmd: "/bskill", Name: "人物放技能", Args: []string{"技能", "目标"}, Kinds: []string{"skill", ""}, Defaults: []string{"", ""},
+		Hint: "战斗中让人物按宠物技能出手（测试人物技用）：目标不填打随机敌人；这回合还没下指令才有效"},
 	{Group: "战斗", Cmd: "/encount", Name: "立即遇敌", Args: []string{"敌人", "等级"}, Kinds: []string{"enemy", ""}, Defaults: []string{"", ""},
 		Hint: "不填敌人就按这里的遇敌区域开打；填了敌人编号就跟它单挑（哪里都行，等级不填用它的最低等级）"},
 	{Group: "战斗", Cmd: "/noenc", Name: "不遇敌", Hint: "切换：走路不会遇敌"},
@@ -358,6 +360,47 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		} else {
 			reply("自由骑乘已关闭：老虎按发色配对、雷龙按固定配对（重启后回到 config.yaml 的 freeRideColor 设定）")
 		}
+	case "/bskill": // /bskill 技能编号 [目标槽位]：战斗中让人物按宠物技能出手（attSkill 同款，测试人物技用，不用装备）
+		if e.fight == nil {
+			reply("不在战斗中")
+			return true
+		}
+		if e.fight.cmd != nil {
+			reply("这回合已经下过指令了")
+			return true
+		}
+		if !e.fight.b.F[e.fight.slot].Alive() {
+			reply("人物已倒下")
+			return true
+		}
+		id := num(1, 0, math.MaxInt32)
+		if bad {
+			return usage()
+		}
+		sk := w.game.Battle.Skills[id]
+		if sk == nil {
+			reply("没有编号 %d 的技能", id)
+			return true
+		}
+		// 目标不填或填的不合法（没这个槽位 / 已倒下）就随机挑一个还站着的敌人（attSkill 的目标校验同款：只查范围与存活）
+		to := num(2, -1, battle.Slots-1)
+		if bad || to < 0 || !e.fight.b.F[to].Alive() {
+			cand := []int{}
+			for i := range e.fight.b.F {
+				if i != e.fight.slot && i != e.fight.slot+5 && i/10 != e.fight.b.F[e.fight.slot].Side() && e.fight.b.F[i].Alive() {
+					cand = append(cand, i)
+				}
+			}
+			if len(cand) == 0 {
+				reply("对面已经没有能打的目标了")
+				return true
+			}
+			to = cand[w.rnd.IntN(len(cand))]
+		}
+		// 照宠物技能的样子直接构造攻击指令（attSkill 转换后的形态；人物技不扣 MP，测完再说）
+		e.fight.cmd = &battle.Command{Kind: battle.Attack, Target: to, Skill: sk}
+		gmReply(e, fmt.Sprintf("人物使用技能「%s」（%s）打槽位 %d。", sk.Name, sk.Func, to))
+		w.tryResolve(e.fight.room)
 	case "/encount": // /encount [敌人编号 [等级]]：不带参数按遇敌区域；带编号就和那一种敌人单挑（测试没有图的敌人、技能等）
 		if e.fight != nil {
 			reply("已经在战斗中")

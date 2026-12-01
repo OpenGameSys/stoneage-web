@@ -62,6 +62,8 @@ type Pet struct {
 	Guard bool `json:"guard,omitempty"`
 	// Born 是捕获时的体腕耐敏（扩展资料算实际成长用，petext.go）；旧存档没有
 	Born *[4]int `json:"born,omitempty"`
+	// AddExp 是宠物经验丹的"学习经验的能力"（H5 额外新功能：原版只有人物版的 ITEM_Addexp）
+	AddExp addExp `json:"addexp,omitempty"`
 }
 
 // gbkLen 是字串在原版（GBK）里的字节数：中文 2 个字节。

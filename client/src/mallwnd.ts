@@ -84,7 +84,7 @@ export class MallWindow {
     }
   }
 
-  /** 积分商城页：商品清单，点"购买"按积分扣（账号共用），下面标注当前积分 */
+  /** 积分商城页：每个商品独占两行（名字一行、价格 + 购买一行），点"购买"按积分扣（账号共用） */
   private pointFrame(x: number, y: number) {
     const ui = this.host.ui;
     ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
@@ -92,10 +92,11 @@ export class MallWindow {
     for (const [item, name, price] of POINT_GOODS) {
       if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
-      ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
+      ly += ROW;
+      ui.text(x + 52, ly, price, FONT.YELLOW);
       if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
-      ly += ROW;
+      ly += ROW + 4;
     }
   }
 

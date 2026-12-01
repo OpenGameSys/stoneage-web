@@ -258,8 +258,13 @@ func (w *World) resolveClones(room *battleRoom) {
 		ft := m.fight
 		target := -1
 		for _, o := range room.members { // 本体就是 m.partner 指向的那个实体（本体自己的 partner 是 nil，不能拿 o.partner 比较）
-			if o == m.partner && o.fight != nil && o.fight.cmd != nil && o.fight.cmd.Target >= 0 {
-				target = o.fight.cmd.Target
+			if o == m.partner && o.fight != nil && o.fight.cmd != nil {
+				t := o.fight.cmd.Target
+				// 只抄敌方槽位（复制体是普通攻击，目标是己方槽位的指令——给自己补道具、
+				// 换宠、魔法指队友等——不能照抄，否则复制体会转身打自己人）
+				if t >= 10 && t < battle.Slots && ft.b.F[t].Side() != ft.b.F[ft.slot].Side() {
+					target = t
+				}
 				break
 			}
 		}

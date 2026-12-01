@@ -1,0 +1,165 @@
+// 兜恺兑换（渔村 61,69）：铜矿一步步兑上来的头盔兑换树。
+// 共用前置 1..3 阶（铜矿×3 → 铜兜1 → ×2 → 铜兜2 → ×2 → 铜兜3），
+// 4 阶起分两支：铜兜3×2 选「苍绿之兜1」（防高）或「湛蓝之兜1」（HP），再各自 ×2 升到 3 阶。
+// 全部按道具 ID 精确收（不用名字前缀，免得"铜兜"误收高一阶的）。
+package world
+
+import (
+	"fmt"
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+// 窗口编号（避开已用的 560-563、420 段）
+const (
+	hxMain   = 571 // 主选单（select）
+	hxVerify = 572 // 确认窗（是 / 否）
+)
+
+// hxRule 是一条兑换：收 wantID（道具号）×count，给 giveID 1 件。
+type hxRule struct {
+	wantID int
+	count  int
+	giveID int
+}
+
+// hxRules 是全部兑换（按树从下往上排，主选单只显示一条"开始兑换"入口的话太深，
+// 直接把 8 条全列出来，玩家能换哪条一眼看到）。
+var hxRules = []hxRule{
+	{20235, 3, 20273}, // 铜矿×3 → 铜兜1
+	{20273, 2, 20274}, // 铜兜1×2 → 铜兜2
+	{20274, 2, 20275}, // 铜兜2×2 → 铜兜3
+	{20275, 2, 1880},  // 铜兜3×2 → 苍绿之兜1（防御分支）
+	{1880, 2, 1912},   // 苍绿之兜1×2 → 苍绿之兜2
+	{1912, 2, 1944},   // 苍绿之兜2×2 → 苍绿之兜3
+	{20275, 2, 1891},  // 铜兜3×2 → 湛蓝之兜1（敏捷分支）
+	{1891, 2, 1917},   // 湛蓝之兜1×2 → 湛蓝之兜2
+	{1917, 2, 1949},   // 湛蓝之兜2×2 → 湛蓝之兜3
+}
+
+// hxBagCount 数道具栏（不含装备）里某道具号的件数（装备类不堆叠，一件一格）。
+func (w *World) hxBagCount(p *entity, id int) int {
+	n := 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		it := p.inv[i]
+		if it == nil {
+			continue
+		}
+		if it.ID == id {
+			n += it.count()
+		}
+	}
+	return n
+}
+
+// hxTakeID 收走道具号的 n 件，全收够回 true。
+func (w *World) hxTakeID(p *entity, id, n int) bool {
+	for i := data.EquipSlots; i < data.ItemSlots && n > 0; i++ {
+		it := p.inv[i]
+		if it == nil || it.ID != id {
+			continue
+		}
+		if it.count() <= n {
+			n -= it.count()
+			p.inv[i] = nil
+		} else {
+			it.Pile = it.count() - n
+			n = 0
+		}
+	}
+	return n == 0
+}
+
+// helmExTalk 是对话入口：8 条兑换全列出来（一屏放得下：每条一行，中间空行隔开正好 8 行选项+空行=17 行超了 →
+// 每条之间不空行，8 条 + 说明压在 10 行内）。玩家点一条弹确认窗。
+func (w *World) helmExTalk(p, n *entity) {
+	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
+		return
+	}
+	w.face(p, n)
+	w.helmExShow(p, n)
+}
+
+// helmExShow 发主选单：每行「材料×个数 → 兜名 (有x/n)」。文案首行 0 = 全部行都可点选。
+func (w *World) helmExShow(p, n *entity) {
+	var sb strings.Builder
+	sb.WriteString("0\n")
+	for i, r := range hxRules {
+		g := w.game.Items[r.giveID]
+		m := w.game.Items[r.wantID]
+		if g == nil || m == nil {
+			continue
+		}
+		fmt.Fprintf(&sb, "%s×%d → %s (有%d/%d)", m.Name, r.count, g.Name, w.hxBagCount(p, r.wantID), r.count)
+		if i < len(hxRules)-1 {
+			sb.WriteString("\n")
+		}
+	}
+	w.sendWindow(p, n, "select", BtnCancel, hxMain, sb.String())
+}
+
+// helmExReply 是窗口回传。
+func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string) {
+	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
+		return
+	}
+	switch win.seq {
+	case hxMain:
+		if button == BtnCancel {
+			return
+		}
+		sel := data.Atoi(arg)
+		if sel < 1 || sel > len(hxRules) {
+			return
+		}
+		r := hxRules[sel-1]
+		g := w.game.Items[r.giveID]
+		m := w.game.Items[r.wantID]
+		if g == nil || m == nil {
+			return
+		}
+		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」吗？", r.count, m.Name, g.Name)
+		w.sendWindow(p, n, "message", BtnYesNo, hxVerify, npcText(text))
+		p.window.cost, p.window.event = sel, 0 // 确认窗上记选了第几条
+	case hxVerify:
+		if button != BtnYes {
+			w.helmExShow(p, n) // 取消：回到主选单
+			return
+		}
+		sel := win.cost
+		if sel < 1 || sel > len(hxRules) {
+			return
+		}
+		r := hxRules[sel-1]
+		g := w.game.Items[r.giveID]
+		if g == nil {
+			return
+		}
+		// 材料不够先拒绝（还没动包）
+		if w.hxBagCount(p, r.wantID) < r.count {
+			m := w.game.Items[r.wantID]
+			w.sysMsg(p, fmt.Sprintf("身上的%s不够%d个。", m.Name, r.count), colorYellow)
+			return
+		}
+		// 先收材料再查空位：收走材料腾出的格 + 现在的空格 ≥ 1 才有地方放兜（收 2 给 1 净腾格，包全满也放得下）
+		freed := 0
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if it := p.inv[i]; it != nil && it.ID == r.wantID {
+				freed++
+			}
+		}
+		if w.freeBagSlots(p)+freed < 1 {
+			w.sysMsg(p, "道具栏满了，请清理后再来兑换。", colorYellow)
+			return
+		}
+		if !w.hxTakeID(p, r.wantID, r.count) {
+			return
+		}
+		if w.addItem(p.inv, w.newItem(g)) < 0 {
+			return
+		}
+		w.itemsChanged(p)
+		w.sysMsg(p, fmt.Sprintf("交出%d个%s，获得%s。", r.count, w.game.Items[r.wantID].Name, g.Name), colorYellow)
+	}
+}

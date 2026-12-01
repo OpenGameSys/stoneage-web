@@ -264,8 +264,29 @@ func (w *World) stats(e *entity) workStats {
 	s.Luck = max(1, min(5, s.Luck+mods[data.ModLuck]))
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
+	// 四属性：装备的属性加成只在"四系总和不超过人物初始点数总和"的范围内生效（H5 改：原版是每系独立封顶
+	// 100、总和可以超，这里按总和封顶——初始 10 点穿再多属性装还是 10 点，装备只是把点数在四系间挪动）
+	base, want := c.Earth+c.Water+c.Fire+c.Wind, 0
 	for i := range s.Attr {
-		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
+		s.Attr[i] = max(0, s.Attr[i]+attr[i])
+		want += s.Attr[i]
+	}
+	if cap := base * 10; want > cap { // 超了按比例缩回（保持各系的比值），零头给不出就丢掉
+		f := float64(cap) / float64(want)
+		got := 0
+		for i := range s.Attr {
+			s.Attr[i] = int(float64(s.Attr[i]) * f)
+			got += s.Attr[i]
+		}
+		for i := 0; got < cap && i < 4; i++ { // 取整丢掉的零头补到还有富余的系上
+			if s.Attr[i] < cap/4 {
+				s.Attr[i]++
+				got++
+			}
+		}
+	}
+	for i := range s.Attr {
+		s.Attr[i] = max(0, min(100, s.Attr[i]))
 	}
 	return s
 }
@@ -732,7 +753,12 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 				ride += int(float64(battle.KillExp(x.Exp, rp.Level, x.Level)) * 0.6)
 			}
 		}
-		return e.addExp.boost(w.Rules.scaleExp(char)), e.addExp.boost(w.Rules.scaleExp(pet)), w.Rules.scaleExp(ride)
+		petBoost := e.addExp
+		if hasPet && ft.pet >= 0 && e.pets.Pets[ft.pet] != nil && e.pets.Pets[ft.pet].AddExp.secs > 0 {
+			petBoost = e.pets.Pets[ft.pet].AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+		}
+		cx, px, rx := e.addExp.boost(w.Rules.scaleExp(char)), petBoost.boost(w.Rules.scaleExp(pet)), w.Rules.scaleExp(ride)
+		return cx, px, rx
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
@@ -742,7 +768,11 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 			}
 		}
 	}
-	return e.addExp.boost(w.Rules.scaleExp(char)), e.addExp.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
+	shareBoost := e.addExp
+	if rp := e.pets.Pets[e.pets.Battle]; !w.Rules.ShareExp && e.pets.Battle >= 0 && rp != nil && rp.AddExp.secs > 0 {
+		shareBoost = rp.AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+	}
+	return e.addExp.boost(w.Rules.scaleExp(char)), shareBoost.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
 }
 
 // gainExp 加经验并检查升级，返回升了几级（CHAR_LevelUpCheck）：
@@ -859,7 +889,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 	return &proto.Status{Name: c.Name, Face: c.Face, Level: c.Level, Exp: c.Exp, NextExp: next,
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
-		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
+		Attrs: s.Attr[:], BaseAttrs: []int{c.Earth, c.Water, c.Fire, c.Wind}, Hometown: c.Hometown, Trans: c.Trans,
 		Points: c.Points, Detail: w.charDetail(e, s)}
 }
 
@@ -881,7 +911,7 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 		fmt.Sprintf("耐久力 %d（本身 %d　装备 %s）", s.MaxHP, d.HP, sign(s.MaxHP-d.HP)),
 		fmt.Sprintf("气力上限 %d　会心 %s　回避 %s", s.MaxMP, sign(s.Critical), sign(s.Avoid)),
 		fmt.Sprintf("魅力 %d　运气 %d　转生 %d", s.Charm, s.Luck, c.Trans),
-		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0], s.Attr[1], s.Attr[2], s.Attr[3]),
+		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0]/10, s.Attr[1]/10, s.Attr[2]/10, s.Attr[3]/10),
 		fmt.Sprintf("声望 %d　DP %d", c.Fame/100, c.DP),
 	}
 	next := -1
