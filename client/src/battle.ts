@@ -1736,9 +1736,10 @@ export class BattleScreen {
     this.aiLabel = cmd.label;
     this.aiPet = cmd.pet;
     switch (cmd.kind) {
-      case "magic": { // AI 也用装备位上的咒术；不用装备位 +100 的第二套（AI 不用扩展咒术）
-        const m = this.magics().find((i) => i.slot === cmd.item) ?? ({ slot: cmd.item } as InvItem);
-        this.submitMagic({ m, which: 1 }, cmd.target);
+      case "magic": { // AI 也用装备位上的咒术；槽位号 +100 是第二套咒术（与手动使用、服务端 MagicUse 的约定一致）
+        const slot = cmd.item >= 100 ? cmd.item - 100 : cmd.item;
+        const m = this.magics().find((i) => i.slot === slot) ?? ({ slot } as InvItem);
+        this.submitMagic({ m, which: cmd.item >= 100 ? 2 : 1 }, cmd.target);
         break;
       }
       case "item": this.submitItem(cmd.item, cmd.target); break;
