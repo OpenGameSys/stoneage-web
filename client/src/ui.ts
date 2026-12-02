@@ -37,9 +37,10 @@ export class Mouse {
   downAt = 0; // 左键按下的时刻（原版 mouseLeftPushTime 用）
   attach(canvas: HTMLCanvasElement) {
     const pos = (e: MouseEvent) => {
-      const r = canvas.getBoundingClientRect(); // 画布的像素数跟着显示大小变（fitView），滑鼠要换算成 800×600 的逻辑座标
-      this.x = (e.clientX - r.left) * (800 / r.width);
-      this.y = (e.clientY - r.top) * (600 / r.height);
+      const r = canvas.getBoundingClientRect(); // 画布铺满窗口（宽屏时 renderer/fitOverlay 把 4:3 的画面和 UI 居中），滑鼠要换算成 800×600 的逻辑座标
+      const s = Math.min(r.width / 800, r.height / 600);
+      this.x = (e.clientX - r.left - (r.width - 800 * s) / 2) / s;
+      this.y = (e.clientY - r.top - (r.height - 600 * s) / 2) / s;
     };
     canvas.addEventListener("mousemove", pos);
     canvas.addEventListener("mousedown", (e) => {
@@ -245,11 +246,25 @@ export function fitView(canvas: HTMLCanvasElement) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
-/** 2D 覆盖层：字与方框按实际像素画（800×600 的字被拉大后，字和 1 像素的黑色阴影会糊成重影），逻辑座标仍是 800×600 */
+/** 2D 覆盖层：字与方框按实际像素画（800×600 的字被拉大后，字和 1 像素的黑色阴影会糊成重影），逻辑座标仍是 800×600。
+ * 画布铺满窗口、比例不是 4:3 时（renderer 的场景在黑边处画边缘延伸），UI 保持 4:3 等比缩放、居中——不把界面拉变形。
+ * 返回 UI 区域在画布 CSS 尺寸里的位置与大小（供鼠标换算）。 */
 export function fitOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
-  const [w, h] = trackDeviceSize(canvas, 3200, 2400);
+  const [w, h] = trackDeviceSize(canvas, 4096, 4096);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  ctx.setTransform(canvas.width / 800, 0, 0, canvas.height / 600, 0, 0);
+  const scale = Math.min(w / 800, h / 600);
+  const tx = (w - 800 * scale) / 2, ty = (h - 600 * scale) / 2;
+  ctx.setTransform(scale, 0, 0, scale, tx, ty);
+  const r = canvas.getBoundingClientRect();
+  return { scale, tx: tx * r.width / w, ty: ty * r.height / h, w: 800 * scale * r.width / w, h: 600 * scale * r.height / h };
+}
+
+/** 清空 2D 覆盖层的整个画布（transform 已按 fitOverlay 居中缩放，clearRect(0,0,800,600) 只清得掉中央的 UI 区域） */
+export function clearOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 }
 
 /** 把界面的文字与方框画到 2D 覆盖层。原版是字右下错开 1 像素的黑影；放大后错开的黑影在浅色背景上看起来像重影，
@@ -317,11 +332,13 @@ export class InputBox {
 
   layout() {
     const r = this.canvas.getBoundingClientRect(), p = this.canvas.parentElement!.getBoundingClientRect();
-    const k = r.width / 800; // 逻辑座标 → CSS 像素
+    // 逻辑座标 → CSS 像素：UI 4:3 等比缩放居中（fitOverlay 同款换算），宽屏时输入框跟着居中的画面走
+    const s = Math.min(r.width / 800, r.height / 600);
     const [x, y, w, h] = this.rect;
     Object.assign(this.el.style, {
-      left: `${r.left - p.left + x * k}px`, top: `${r.top - p.top + y * k}px`,
-      width: `${w * k}px`, height: `${h * k}px`, fontSize: `${FONT_SIZE * k}px`,
+      left: `${r.left - p.left + (r.width - 800 * s) / 2 + x * s}px`,
+      top: `${r.top - p.top + (r.height - 600 * s) / 2 + y * s}px`,
+      width: `${w * s}px`, height: `${h * s}px`, fontSize: `${FONT_SIZE * s}px`,
     });
   }
 

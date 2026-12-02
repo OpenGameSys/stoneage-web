@@ -7,7 +7,7 @@ import { Connection, trafficRates } from "./net.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, clearOverlay, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
@@ -1137,7 +1137,7 @@ function frame(now: number) {
   fitView(canvas);
   renderer.draw(ui.quads, [0, 0, 0]);
   fitOverlay(overlay, ctx2d);
-  ctx2d.clearRect(0, 0, 800, 600);
+  clearOverlay(overlay, ctx2d);
   drawOverlay(ctx2d, ui);
   InputBox.layoutAll();
   keyPressed.clear();
@@ -1161,7 +1161,7 @@ function debugText(now: number): string {
 /** 进登录画面前的加载画面：先读资源索引，再把界面用的核心图集页传进显存（画在 2D 覆盖层上，进度 0..1） */
 function drawLoading(text: string, p: number) {
   fitOverlay(overlay, ctx2d);
-  ctx2d.clearRect(0, 0, 800, 600);
+  clearOverlay(overlay, ctx2d);
   ctx2d.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
   ctx2d.textAlign = "center";
   ctx2d.textBaseline = "top";

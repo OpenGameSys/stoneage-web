@@ -26,15 +26,17 @@ void main(){ vec4 c = texelFetch(uPage, ivec2(vUv), 0); if (c.a == 0.) discard; 
 
 const SCENE_W = 800, SCENE_H = 600; // 逻辑分辨率（界面座标）
 const VS_BLIT = `#version 300 es
-in vec2 aPos; out vec2 vUv;
-void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0., 1.); }`;
-// 场景纹理在 FBO 里 v=0 是逻辑座标的下缘（场景着色器把 y 翻过来画），所以 vUv 不必再翻
+in vec2 aPos; out vec2 vUv; uniform vec2 uScale; uniform vec2 uOffset;
+void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos * uScale + uOffset, 0., 1.); }`;
+// 场景纹理在 FBO 里 v=0 是逻辑座标的下缘（场景着色器把 y 翻过来画），所以 vUv 不必再翻。
+// uSlice 取场景纹理的哪一段（vUv 范围）：主画面取全部；左右黑边的"边缘延伸"各取最边缘的一条，横向拉伸铺满黑边
 const FS_BLIT = `#version 300 es
-precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uTex; uniform vec2 uSize;
+precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uTex; uniform vec2 uSize; uniform vec2 uSlice;
 void main(){
-  vec2 p = vUv * uSize;
+  vec2 uv = vec2(mix(uSlice.x, uSlice.y, vUv.x), vUv.y);
+  vec2 p = uv * uSize;
   vec2 seam = floor(p + 0.5);
-  vec2 d = max(fwidth(p), vec2(1e-5));
+  vec2 d = max(fwidth(uv) * uSize, vec2(1e-5));
   p = seam + clamp((p - seam) / min(d, vec2(1.)), -0.5, 0.5); // 缩小（d > 1）时不改座标，交给 mipmap 的三线性过滤
   o = vec4(texture(uTex, p / uSize).rgb, 1.);
 }`;
@@ -54,7 +56,8 @@ export class Renderer {
   private palette: Texture | null = null;
   private fbo: WebGLFramebuffer;      // 800×600 的离屏场景
   private scene: WebGLTexture;
-  private blit: { p: WebGLProgram; vao: WebGLVertexArrayObject; uTex: WebGLUniformLocation | null; uSize: WebGLUniformLocation | null };
+  private blit: { p: WebGLProgram; vao: WebGLVertexArrayObject; uTex: WebGLUniformLocation | null; uSize: WebGLUniformLocation | null;
+    uScale: WebGLUniformLocation | null; uOffset: WebGLUniformLocation | null; uSlice: WebGLUniformLocation | null };
   paletteA = 0;
   paletteB = 0;
   paletteMix = 0;
@@ -105,7 +108,9 @@ export class Renderer {
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 8, 0);
     gl.bindVertexArray(null);
-    return { p, vao, uTex: gl.getUniformLocation(p, "uTex"), uSize: gl.getUniformLocation(p, "uSize") };
+    return { p, vao, uTex: gl.getUniformLocation(p, "uTex"), uSize: gl.getUniformLocation(p, "uSize"),
+      uScale: gl.getUniformLocation(p, "uScale"), uOffset: gl.getUniformLocation(p, "uOffset"),
+      uSlice: gl.getUniformLocation(p, "uSlice") };
   }
 
   /** 编译着色器，查好 uniform 位置，建一个绑着顶点缓冲的 VAO（之后每次绘制不必再查、再设定顶点格式） */
@@ -169,22 +174,49 @@ export class Renderer {
     this.present();
   }
 
-  /** 离屏场景放大到画布（画布大小由 main.ts 的 fitView 跟着显示大小设定） */
+  /** 离屏场景放大到画布（画布大小由 main.ts 的 fitView 跟着显示大小设定）。
+   * 画布比例不是 4:3 时（手机全屏横屏常见 19.5:9、21:9），4:3 的画面居中，剩下的黑边
+   * 用场景最边缘的一条横向拉伸铺满（主流手游的"边缘延伸"，不变形也不留死黑）；
+   * 竖屏（比例小于 4:3）则上下同理。比例正好 4:3 时照旧一次铺满。 */
   private present() {
     const gl = this.gl;
+    const cw = gl.canvas.width, ch = gl.canvas.height;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+    gl.viewport(0, 0, cw, ch);
     gl.disable(gl.BLEND);
     gl.useProgram(this.blit.p);
     gl.bindVertexArray(this.blit.vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scene);
-    const shrink = gl.canvas.width < SCENE_W || gl.canvas.height < SCENE_H;
+    const shrink = cw < SCENE_W || ch < SCENE_H;
     if (shrink) gl.generateMipmap(gl.TEXTURE_2D); // 只有缩小时才做；没有 mipmap 时不能用 mipmap 过滤（纹理不完整会采样成黑色）
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, shrink ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.uniform1i(this.blit.uTex, 0);
     gl.uniform2f(this.blit.uSize, SCENE_W, SCENE_H);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    // 屏幕（像素）→ clip 座标：uScale = 2×矩形尺寸/画布，uOffset = 矩形中心的 clip 座标
+    const rect = (x: number, y: number, w: number, h: number) => {
+      gl.uniform2f(this.blit.uScale!, 2 * w / cw, 2 * h / ch);
+      gl.uniform2f(this.blit.uOffset!, 2 * (x + w / 2) / cw - 1, 1 - 2 * (y + h / 2) / ch);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    };
+    // 4:3 的主画面区域（按高度撑满、水平居中；竖屏时按宽度撑满、垂直居中）
+    let w = ch * 4 / 3, h = ch, x = (cw - w) / 2, y = 0;
+    if (w > cw) { w = cw; h = cw * 3 / 4; x = 0; y = (ch - h) / 2; }
+    gl.uniform2f(this.blit.uSlice!, 0, 1);
+    rect(x, y, w, h);
+    const EDGE = 0.15; // 边缘延伸取场景 15% 宽的一条（够看出是"场景的延续"，又不至于认得出拉伸的残影）
+    if (x > 1) { // 左右黑边：取场景最左 / 最右一条横向拉伸
+      gl.uniform2f(this.blit.uSlice!, 0, EDGE);
+      rect(0, y, x, h);
+      gl.uniform2f(this.blit.uSlice!, 1 - EDGE, 1);
+      rect(x + w, y, cw - x - w, h);
+    }
+    if (y > 1) { // 上下黑边：取场景最上 / 最下一条纵向拉伸
+      gl.uniform2f(this.blit.uSlice!, 0, 1);
+      rect(0, 0, w, y);
+      rect(0, y + h, w, ch - y - h);
+    }
     gl.bindVertexArray(null);
     gl.enable(gl.BLEND);
   }
