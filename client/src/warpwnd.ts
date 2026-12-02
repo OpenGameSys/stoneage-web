@@ -25,8 +25,11 @@ const LEVEL_GROUPS: { title: string; links: [string, string, string][] }[] = [
     ["lv.wubr6", "五兄弟洞窟（6楼灰龙点）", "45-60"],
     ["lv.kuang", "北吉鲁矿山", "约80"],
     ["lv.caishi", "吉鲁采石场", "55-61"],
+    ["lv.fengcheng", "亚伊欧城区（立杜鲁斯）", "65-75"],
   ] },
   { title: "高等级（80以上、转生后）", links: [
+    ["lv.kaila100", "凯菈村北边（玛斯贝卡）", "100-110"],
+    ["lv.kaila", "凯菈村附近（蒙哥拉斯）", "100-125"],
     ["lv.bola", "五十年前的波拉岛", "95-120"],
     ["lv.kaila", "凯菈村附近", "100-125"],
   ] },
@@ -48,8 +51,15 @@ const TOWN_LINKS: [string, string][] = [
   ["town.qinuyi", "奇努伊村"],
   ["town.mengda", "蒙达村"],
   ["town.yidian", "伊甸园"],
+  ["dgn.tarta", "塔耳塔地城入口"],
+  ["dgn.tartaSE", "塔耳塔地城·东南区"],
+  ["dgn.tartaNE", "塔耳塔地城·东北区"],
+  ["dgn.tartaNW", "塔耳塔地城·西北区"],
+  ["dgn.tartaSW", "塔耳塔地城·西南区"],
+  ["dgn.tartaC", "塔耳塔地城·中央区"],
   ["town.huo", "弗烈顿火城"],
   ["town.feng", "亚伊欧风城"],
+  ["town.nike", "尼克斯水城"],
 ];
 
 const W = 6, H = 9; // 384×432：练级页三个等级段一行放不下

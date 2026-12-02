@@ -730,6 +730,7 @@ func (w *World) Talk(charID, npcID int) {
 		case "Transmigration":
 			// NPC_TransmigrationTalked：2 格内面对面（服务端替玩家转身）
 			if dist > 2 {
+				w.sysMsg(p, "离精灵王太远了，走近一点再说话。", colorWhite)
 				return
 			}
 			w.face(p, n)

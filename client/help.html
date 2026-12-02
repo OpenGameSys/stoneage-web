@@ -216,7 +216,7 @@ function render() {
         `<div class="row"><span class="lab">属性</span>${attrs}<span class="rk">${it.rank} 档</span></div>` +
         `<div class="stat">${stats}</div>` +
         `<div class="grow">每级成长 <b>${it.grow[0]}</b> · 初始 <b>${it.grow[1]}</b></div>` +
-        (it.grow100 ? `<div class="grow">预计每级 <b>攻${(it.grow100[0] / 100).toFixed(2)}</b> <b>防${(it.grow100[1] / 100).toFixed(2)}</b> <b>敏${(it.grow100[2] / 100).toFixed(2)}</b> <b>血${(it.grow100[3] / 100).toFixed(2)}</b></div>` : "") + sk;
+        (it.grow100 ? `<div class="grow">预计每级 <b>攻${(it.grow100[0] / 100).toFixed(2)}</b> <b>防${(it.grow100[1] / 100).toFixed(2)}</b> <b>敏${(it.grow100[2] / 100).toFixed(2)}</b> <b>血${(it.grow100[3] / 100).toFixed(2)}</b>${it.total ? ` · 总成长 <b>${it.total.toFixed(2)}</b>` : ""}</div>` : "") + sk;
     } else {
       // 道具：种类/等级/加成 + 原版说明
       const typ = it.typ || (it.ilv ? "" : "其他");

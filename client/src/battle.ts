@@ -1682,9 +1682,9 @@ export class BattleScreen {
   private submitMagic(sel: { m: InvItem; which: 1 | 2 }, target: number) {
     if (this.sent) return;
     this.sent = true; this.offButtons(); this.lastButton = "magic";
-    // 第二套咒术的目标编号 30..31（服务端减 30 后照旧解析；31 即"用第二个"）
-    const to = sel.which === 2 ? 31 : target;
-    this.host.send("magic", to, sel.m.slot);
+    // 第二套咒术：装备位 +100（服务端与地图上 MagicUse 的约定一致），目标编号照旧原样传
+    const eslot = sel.which === 2 ? sel.m.slot + 100 : sel.m.slot;
+    this.host.send("magic", target, eslot);
     this.afterPlayer("magic");
   }
 
@@ -1736,7 +1736,7 @@ export class BattleScreen {
     this.aiLabel = cmd.label;
     this.aiPet = cmd.pet;
     switch (cmd.kind) {
-      case "magic": { // AI 也用装备位上的咒术；没有目标号 31 的第二套（AI 不用扩展咒术）
+      case "magic": { // AI 也用装备位上的咒术；不用装备位 +100 的第二套（AI 不用扩展咒术）
         const m = this.magics().find((i) => i.slot === cmd.item) ?? ({ slot: cmd.item } as InvItem);
         this.submitMagic({ m, which: 1 }, cmd.target);
         break;

@@ -311,28 +311,12 @@ func (w *World) frogPetBox(e *entity, slot int, def *data.ItemDef) {
 	pet := w.petFromEnemy(en)
 	pet.Owner = e.char.ID // 开出来的 MM 要记到开箱人名下（transTalk 查 Owner）
 	pet.VariableAI = battle.MaxVariableAI // 宝箱开的宠直接忠诚满 100（新人买了就能骑，不用再喂忠诚）
-	// 成长拉满（额外新功能）：ALLOCPOINT 固定为模板 + boxGrow，初始三维按同样的配比重算，不再随机。
-	// 配比按模板调过，让宠物窗口的预计总成长（攻+防+敏+血成长/100，扩展资料的预计倍率取中值 4.75）
-	// 都是 5.10：里昂蛙（Base 38/29/34/13）+ [2,1,1,2] = 40/30/35/15，白金飞（Base 24/31/20/30）+
-	// [2,1,1,0] = 26/32/21/30，金色加格（Base 31/37/15/17）+ [-5,-1,-11,26] = 26/36/4/43
-	// （攻 2.10、防 0.74、敏 2.16、血 9.7，攻 2.1、敏高，分布参考奇宝的攻敏型），火蒙奇
-	// （Base 26/33/18/29）+ [0,9,0,-6] = 26/42/18/23（攻 2.41、防 1.38、敏 1.21、血 9.7，
-	// 分布参考邦奇诺（红人龙）4.93 的形状，差值补到攻击上）。
-	// boxGrow 是加在 Base 上的增量，可为负。
+	// 成长拉满（额外新功能）：ALLOCPOINT 固定为模板 Base（配比已直接调进模板数值），初始三维按同配比重算，
+	// 不再随机。四只宝箱宠的模板 Base 都调到预计总成长 5.30（攻+防+敏+血成长/100，档次倍率取中值 4.75）：
+	// 里昂蛙 39/31/36/17、白金飞 25/33/22/32、金色加格 25/37/6/44（攻 2.16、敏 2.21、血 9.7）、火蒙奇 25/44/19/24。
 	if t := w.game.Battle.Temps[en.TempNo]; t != nil {
 		grow := float64(en.LvMin-1)*float64(t.LvUpPoint) + float64(t.InitNum)
-		boxGrow := [4]int{2, 1, 1, 2} // 里昂蛙
-		switch t.Base {
-		case [4]int{24, 31, 20, 30}: // 白金飞
-			boxGrow = [4]int{2, 1, 1, 0}
-		case [4]int{31, 37, 15, 17}: // 金色加格
-			boxGrow = [4]int{-5, -1, -11, 26}
-		case [4]int{26, 33, 18, 29}: // 火蒙奇
-			boxGrow = [4]int{0, 9, 0, -6}
-		}
-		for i, add := range boxGrow {
-			pet.Alloc[i] = t.Base[i] + add
-		}
+		copy(pet.Alloc[:], t.Base[:])
 		pet.Vital = int(grow * float64(pet.Alloc[0]))
 		pet.Str = int(grow * float64(pet.Alloc[1]))
 		pet.Tgh = int(grow * float64(pet.Alloc[2]))
@@ -451,10 +435,15 @@ func (w *World) useTransReset5(e *entity, slot int, def *data.ItemDef) {
 
 // useOtherEditBase 是 ITEM_useOtherEditBase（灵项链喂宠物）：道具的 MODIFY_ATK / DEF / QUICK / HP 各加到宠物
 // CHAR_ALLOCPOINT 的腕 / 耐 / 敏 / 体成长上（每条极品项链 +2）。成长总和最多 150（转宠公式 petTransAns 的
-// total1 上限，玛蕾菲雅初始 100，喂满要 25 条）；满了再喂不消耗。用的对象必须是宠物。
+// total1 上限，玛蕾菲雅初始 100，喂满要 25 条）；满了再喂不消耗。用的对象必须是宠物，且 H5 改只有
+// 玛蕾菲雅能吃（别的宠物喂了会被转生公式的 total2 叠进去，破坏转生平衡）。
 func (w *World) useOtherEditBase(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	if pet == nil {
 		w.sysMsg(e, "这条项链要给宠物吃才有用喔。", colorYellow)
+		return
+	}
+	if pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2 { // H5 改：只有玛蕾菲雅能吃灵项链
+		w.sysMsg(e, pet.displayName()+"不能吃"+def.Name+"，只有玛蕾菲雅才可以。", colorYellow)
 		return
 	}
 	// 修改值取 min|max|（道具实际效果取两端的较小值；极品项链两栏都是 2）

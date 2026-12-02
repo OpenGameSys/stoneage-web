@@ -447,25 +447,33 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 			}
 		case battle.Magic:
 			// lssproto_B 的 "J|装备位|目标"：装备着的道具上的咒术（MAGIC_GetArrayNo），目标要合咒术的种类（MAGIC_isTargetValid）。
-			// target 30..31 是私服扩展的第二套咒术：30 选第一个（原样）、31 选第二个，减 30 后照旧。
-			which, to := 0, target
-			if target >= 30 && target <= 31 {
-				which, to = target-30, target-30
+			// 私服扩展的第二套咒术：装备位 +100（与地图上 MagicUse 的约定一致），目标编号照旧原样传。
+			which, eslot := 0, item
+			if item >= 100 && item < 100+data.EquipSlots {
+				which, eslot = 1, item-100
 			}
-			m1, m2, mp1 := w.equipMagics(e, item)
+			m1, m2, mp1 := w.equipMagics(e, eslot)
+			magicName := func(m *data.Magic) string {
+				if m == nil {
+					return "无"
+				}
+				return m.Name
+			}
+			w.log.Info("战斗咒术", "玩家", e.char.Name, "which", which, "装备位", eslot, "目标", target,
+				"第一套", magicName(m1), "第二套", magicName(m2))
 			m, mp := m1, mp1
 			if which == 1 {
-				m, mp = m2, w.magicMP(e, m2, w.game.Items[e.inv[item].ID].MagicMP2)
+				m, mp = m2, w.magicMP(e, m2, w.game.Items[e.inv[eslot].ID].MagicMP2)
 			} else {
 				mp = w.magicMP(e, m, mp)
 			}
-			if m == nil || m.Field == 2 || !magicTargetValid(m, to) {
+			if m == nil || m.Field == 2 || !magicTargetValid(m, target) {
 				c = battle.Command{Kind: battle.None}
 				break
 			}
-			c.Magic, c.MP, c.Target = m, mp, to
+			c.Magic, c.MP, c.Target = m, mp, target
 			if strings.Contains(m.Option, "SKILL") {
-				c = w.attSkill(e, m, mp, to) // _ITEM_ATTSKILLMAGIC：装备的咒术其实是宠物技能
+				c = w.attSkill(e, m, mp, target) // _ITEM_ATTSKILLMAGIC：装备的咒术其实是宠物技能
 			}
 		default:
 			c = battle.Command{Kind: battle.None}
