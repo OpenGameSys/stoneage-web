@@ -24,7 +24,9 @@ const FS_RGBA = `#version 300 es
 precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uPage;
 void main(){ vec4 c = texelFetch(uPage, ivec2(vUv), 0); if (c.a == 0.) discard; o = c; }`;
 
-const SCENE_W = 800, SCENE_H = 600; // 逻辑分辨率（界面座标）
+const SCENE_H = 600;                 // 场景逻辑高度（界面座标）
+const SCENE_MIN_W = 800;             // 逻辑宽度下限（原版画面）
+const SCENE_MAX_W = 1600;            // 逻辑宽度上限：宽屏时场景加宽到画布比例，两端各多显示约 400 逻辑像素的地图
 const VS_BLIT = `#version 300 es
 in vec2 aPos; out vec2 vUv; uniform vec2 uScale; uniform vec2 uOffset;
 void main(){ vUv = aPos * 0.5 + 0.5; gl_Position = vec4(aPos * uScale + uOffset, 0., 1.); }`;
@@ -54,8 +56,9 @@ export class Renderer {
   private verts = new Float32Array(4096 * FLOATS_PER_QUAD); // 不够时加倍
   private vboSize = 0;
   private palette: Texture | null = null;
-  private fbo: WebGLFramebuffer;      // 800×600 的离屏场景
+  private fbo: WebGLFramebuffer;      // 离屏场景（宽屏时比 800×600 宽，见 present）
   private scene: WebGLTexture;
+  sceneW = SCENE_MIN_W;               // 当前场景逻辑宽度（画布比例变化时重建纹理；main.ts 按它给 field.build 传加宽的边距）
   private blit: { p: WebGLProgram; vao: WebGLVertexArrayObject; uTex: WebGLUniformLocation | null; uSize: WebGLUniformLocation | null;
     uScale: WebGLUniformLocation | null; uOffset: WebGLUniformLocation | null; uLod: WebGLUniformLocation | null };
   paletteA = 0;
@@ -77,7 +80,7 @@ export class Renderer {
     // 离屏场景：RGBA8、双线性（锐利放大的着色器靠它在交界处插值）、边缘夹住；WebGL2 的非 2 次幂纹理也能做 mipmap
     this.scene = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.scene);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, SCENE_W, SCENE_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, this.sceneW, SCENE_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); // 缩小时 present 换成 mipmap 的三线性（不会丢像素）
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -162,9 +165,22 @@ export class Renderer {
   /**
    * 按顺序绘制；相邻且纹理相同的图合并成一次绘制。整帧的顶点一次写进缓冲（只上传一次），
    * 每批只换纹理、画缓冲里的那一段。
+   * 画布比 4:3 宽时（手机全屏横屏常见 19.5:9、21:9）场景逻辑宽度加宽到画布比例（上限 SCENE_MAX_W），
+   * 两端各多显示约 300 逻辑像素的地图——画面本身变宽，不是把 4:3 缩小，也不拉伸变形；
+   * 画面比 4:3 窄（竖屏）时，主体按宽度撑满、上下留黑边。UI 永远是 4:3 居中（ui.ts fitOverlay）。
    */
   draw(quads: Quad[], clear: [number, number, number]) {
-    const gl = this.gl, W = SCENE_W, H = SCENE_H;
+    const gl = this.gl;
+    const cw = gl.canvas.width, ch = gl.canvas.height;
+    // 场景逻辑宽度：画布比例 × 600，夹在 [SCENE_MIN_W, SCENE_MAX_W]；变化时重建场景纹理
+    const w0 = Math.round(Math.max(SCENE_MIN_W, Math.min(SCENE_MAX_W, ch ? cw * SCENE_H / ch : SCENE_MIN_W)));
+    if (w0 !== this.sceneW) {
+      this.sceneW = w0;
+      gl.bindTexture(gl.TEXTURE_2D, this.scene);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w0, SCENE_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.generateMipmap(gl.TEXTURE_2D); // texImage2D 清掉 mipmap 链，不补上会用 mipmap 过滤采样成黑
+    }
+    const W = this.sceneW, H = SCENE_H;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, W, H);
     gl.clearColor(clear[0], clear[1], clear[2], 1);
@@ -174,13 +190,10 @@ export class Renderer {
     this.present();
   }
 
-  /** 离屏场景放大到画布（画布大小由 main.ts 的 fitView 跟着显示大小设定）。
-   * 画布比例不是 4:3 时（手机全屏横屏常见 19.5:9、21:9），4:3 的画面居中，剩下的黑边
-   * 铺一层整个场景拉满画布、重度模糊的背景（视频 App 的常见做法：不变形、不重复，也几乎不留死黑）；
-   * 竖屏（比例小于 4:3）同理。比例正好 4:3 时照旧一次铺满。 */
   private present() {
     const gl = this.gl;
     const cw = gl.canvas.width, ch = gl.canvas.height;
+    const W = this.sceneW, H = SCENE_H;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, cw, ch);
     gl.disable(gl.BLEND);
@@ -188,16 +201,16 @@ export class Renderer {
     gl.bindVertexArray(this.blit.vao);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.scene);
-    const shrink = cw < SCENE_W || ch < SCENE_H;
-    // 4:3 的主画面区域（按高度撑满、水平居中；竖屏时按宽度撑满、垂直居中）
-    let w = ch * 4 / 3, h = ch, x = (cw - w) / 2, y = 0;
-    if (w > cw) { w = cw; h = cw * 3 / 4; x = 0; y = (ch - h) / 2; }
-    const letterbox = x > 0 || y > 0; // 画布比例不是 4:3
+    const shrink = cw < W || ch < H;
+    // 场景铺满画布的区域（场景宽于画布比例时按高度裁剪居中；竖屏时按宽度撑满上下留边）
+    let w = ch * W / H, h = ch, x = (cw - w) / 2, y = 0;
+    if (w > cw) { w = cw; h = cw * H / W; x = 0; y = (ch - h) / 2; }
+    const letterbox = x > 0 || y > 0;
     if (shrink || letterbox) gl.generateMipmap(gl.TEXTURE_2D); // 只有缩小时才做；没有 mipmap 时不能用 mipmap 过滤（纹理不完整会采样成黑色）
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.uniform1i(this.blit.uTex, 0);
-    gl.uniform2f(this.blit.uSize, SCENE_W, SCENE_H);
+    gl.uniform2f(this.blit.uSize, W, H);
     // 屏幕（像素）→ clip 座标：矩形 [x,x+w] 映射到 clip [2x/cw−1, 2(x+w)/cw−1]，
     // 即中心 uOffset = 2(x+w/2)/cw−1、半宽 uScale = w/cw
     const rect = (x: number, y: number, w: number, h: number, lod = 0) => {
@@ -209,7 +222,7 @@ export class Renderer {
     if (letterbox) { // 黑边的模糊背景：整个场景按画布比例拉满（变形没关系——重度模糊后只剩色调）
       rect(0, 0, cw, ch, Math.max(4, Math.min(7, Math.log2(Math.max(w, h) / 32))));
     }
-    rect(x, y, w, h); // 清晰的 4:3 主画面盖在上面
+    rect(x, y, w, h); // 场景主体（多数情况正好铺满画布）
     gl.bindVertexArray(null);
     gl.enable(gl.BLEND);
   }
@@ -217,6 +230,10 @@ export class Renderer {
   private drawScene(quads: Quad[], W: number, H: number) {
     const gl = this.gl;
     if (quads.length === 0) return;
+    // 宽屏时场景比 800 宽：所有 quad 统一右移 (W−800)/2 居中。地图 quad 登记时已带加宽的边距（main.ts 按
+    // renderer.sceneW 传给 field.build），quad 座标仍是 800×600 的界面座标系（主角在 400,324），battle 与
+    // 界面图也在这套座标里——统一平移后各自对齐，battle / 热区 / 鼠标全部不用知道场景加宽这回事
+    const off = (W - 800) / 2;
     if (quads.length * FLOATS_PER_QUAD > this.verts.length) {
       let n = this.verts.length;
       while (n < quads.length * FLOATS_PER_QUAD) n *= 2;
@@ -225,7 +242,7 @@ export class Renderer {
     const v = this.verts;
     let o = 0;
     for (const q of quads) {
-      const x0 = q.x, y0 = q.y, x1 = q.x + q.w, y1 = q.y + q.h, u0 = q.u, v0 = q.v, u1 = q.u + q.w, v1 = q.v + q.h;
+      const x0 = q.x + off, y0 = q.y, x1 = q.x + off + q.w, y1 = q.y + q.h, u0 = q.u, v0 = q.v, u1 = q.u + q.w, v1 = q.v + q.h;
       v[o] = x0; v[o + 1] = y0; v[o + 2] = u0; v[o + 3] = v0;
       v[o + 4] = x1; v[o + 5] = y0; v[o + 6] = u1; v[o + 7] = v0;
       v[o + 8] = x0; v[o + 9] = y1; v[o + 10] = u0; v[o + 11] = v1;

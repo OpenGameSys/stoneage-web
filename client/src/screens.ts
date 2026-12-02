@@ -9,7 +9,7 @@ import { md5 } from "./md5.ts";
 import { Actor } from "./field.ts";
 import type { Connection } from "./net.ts";
 import type { CharSummary, ServerGroup } from "./proto.gen.ts";
-import { FONT, InputBox, OFFSET_640, SYS, measure, type Ui } from "./ui.ts";
+import { FONT, InputBox, OFFSET_640, SCENE_X0, SCENE_X1, SYS, measure, type Ui } from "./ui.ts";
 
 const [OX, OY] = OFFSET_640;
 
@@ -159,8 +159,8 @@ export class LoginScreen implements Screen {
 
   private dialogFrame() {
     const ui = this.app.ui, kind = this.dialog!, x = LoginScreen.DLG_X, y = LoginScreen.DLG_Y;
-    ui.hitBox(0, 0, 800, 600, "dlg-block", false); // 挡住后面登录页的点击
-    ui.box(0, 0, 800, 600, "rgba(0,0,0,0.45)", true);
+    ui.hitBox(SCENE_X0, 0, SCENE_X1, 600, "dlg-block", false); // 挡住后面登录页的点击（含宽屏两端的延伸区）
+    ui.box(SCENE_X0, 0, SCENE_X1, 600, "rgba(0,0,0,0.45)", true);
     if (this.msgOpen) return; // 提示窗（main.ts 的 modal）画在最上面，这时对话框不画
     ui.window(x, y, 6, 5, "login-dlg");
     ui.box(x + 22, y + 10, x + 362, y + 230, "rgba(0,0,0,0.55)", true);

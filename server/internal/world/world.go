@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	ViewRadius   = 16                     // 视野半径（格）。原客户端一屏约 ±13 格，多留几格避免边缘闪现
+	ViewRadius   = 26                     // 视野半径（格）。原客户端一屏约 ±13 格；H5 宽屏时画面加宽到 1600（两端各多 300 逻辑像素 ≈ ±25 格），多留几格避免边缘闪现
 	MinStepGap   = 200 * time.Millisecond // 两步之间的最短间隔（客户端每步约 260ms）
 	StepBurst    = 3                      // 允许网络抖动造成的连续快步数
 	MaxMapReq    = 64                     // 一次 MapReq 的最大边长

@@ -7,6 +7,11 @@ import type { Quad } from "./renderer.ts";
 
 export const OFFSET_640: [number, number] = [80, 60];
 
+// 宽屏时场景逻辑宽度最多加宽到 1600（renderer 的 SCENE_MAX_W），所有 quad 统一右移居中后，
+// 场景在界面座标里覆盖 −400 .. 1200：全屏遮罩（挡点击的 hitBox、进出场黑幕、暗化背景）盖到这个范围，
+// 两端延伸区的点击才不会被漏到地图上
+export const SCENE_X0 = -400, SCENE_X1 = 1200;
+
 // 原版文字调色（loadrealbin.h FontPal）
 export const FONT = {
   WHITE: "#ffffff", AQUA: "#00ffff", PURPLE: "#ff00ff", BLUE: "#4848fa", YELLOW: "#ffea39",
@@ -37,7 +42,7 @@ export class Mouse {
   downAt = 0; // 左键按下的时刻（原版 mouseLeftPushTime 用）
   attach(canvas: HTMLCanvasElement) {
     const pos = (e: MouseEvent) => {
-      const r = canvas.getBoundingClientRect(); // 画布铺满窗口（宽屏时 renderer/fitOverlay 把 4:3 的画面和 UI 居中），滑鼠要换算成 800×600 的逻辑座标
+      const r = canvas.getBoundingClientRect(); // 画布铺满窗口（宽屏时场景加宽、UI 居中用的是同一套 800×600 界面座标），滑鼠换算回逻辑座标；点到 4:3 区域外的地图时 x 会超出 0..800
       const s = Math.min(r.width / 800, r.height / 600);
       this.x = (e.clientX - r.left - (r.width - 800 * s) / 2) / s;
       this.y = (e.clientY - r.top - (r.height - 600 * s) / 2) / s;

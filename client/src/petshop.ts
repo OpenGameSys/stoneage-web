@@ -4,7 +4,7 @@
 //                 技能清单 → 要让谁学 → 要在哪一格 → "让[宠物]将[技能]学起来吗？" → 回传 "第几个技能|第几只|第几格|价格"
 // 窗口座标照原版 800×600（_NEW_RESOMODE）。
 
-import { FONT, Ui, measure } from "./ui.ts";
+import { FONT, SCENE_X0, SCENE_X1, Ui, measure } from "./ui.ts";
 import type { PetInfo, S2CNpcWindow } from "./proto.gen.ts";
 
 const CG = {
@@ -106,7 +106,7 @@ export class PetSkillShop {
   /** 画一帧；选完时用 send 送出回传的资料，关掉窗口时 win 变成 null */
   draw(ui: Ui, esc: boolean, gold: number, pets: PetInfo[], send: (data: string) => void) {
     if (!this.win) return;
-    ui.hitBox(0, 0, 800, 600, "modal-block", false);
+    ui.hitBox(SCENE_X0, 0, SCENE_X1, 600, "modal-block", false);
     if (esc) { this.close(); return; }
     switch (this.step) {
       case "list": this.drawList(ui, gold); break;

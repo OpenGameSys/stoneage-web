@@ -7,7 +7,7 @@ import { Connection, trafficRates } from "./net.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, clearOverlay, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, SCENE_X0, SCENE_X1, Ui, clearOverlay, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
@@ -116,7 +116,7 @@ function drawModal() {
   // 输入框是 DOM 元素：窗口关掉（或换成别的窗口）就拿掉
   if (npcInput && !(modal?.kind === "npc" && (modal.win.kind === "wideinput" || modal.win.kind === "input"))) { npcInput.remove(); npcInput = null; }
   if (!modal) return;
-  ui.hitBox(0, 0, 800, 600, "modal-block", false); // 挡住下面画面的点击
+  ui.hitBox(SCENE_X0, 0, SCENE_X1, 600, "modal-block", false); // 挡住下面画面的点击（含宽屏两端的延伸区）
   if (modal.kind === "msg") {
     const width = Math.max(...modal.lines.map((l) => measure(l)), measure("ＯＫ"));
     const w = Math.floor(width / 64) + 2, h = Math.max(2, Math.ceil((modal.lines.length * 30 + 40) / 48));
@@ -976,7 +976,7 @@ class FieldScreen implements Screen {
     f.update(now);
     updatePalette(now, f.palette);
     const labels: Label[] = [];
-    ui.quads.push(...f.build(now, 800, 600, labels));
+    ui.quads.push(...f.build(now, renderer.sceneW, 600, labels));
     // 格子光标（CG_GRID_CURSOR，DISP_PRIO_GRID：画在地图和角色之上）；跟随模式下不显示
     if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, 400, 324); ui.image(CG.GRID_CURSOR, gx, gy); }
     // 名字的范围（画在 (x, y − 14) 置中）碰到窗口就不画，免得一半压在窗口边上

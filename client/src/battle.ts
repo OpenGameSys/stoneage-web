@@ -19,7 +19,7 @@ import { battleItems } from "./items.ts";
 import { album } from "./album.ts";
 import type { AiSettings } from "./ai.ts";
 import { smartChoose, type AiMemory, type SmartFighter } from "./aismart.ts";
-import { FONT, SYS, boxColor, measure, wrapBytes, type Ui } from "./ui.ts";
+import { FONT, SCENE_X0, SCENE_X1, SYS, boxColor, measure, wrapBytes, type Ui } from "./ui.ts";
 import { gem, GEM_POS, AUTO_POS } from "./gem.ts";
 
 const CG = {
@@ -1304,7 +1304,7 @@ export class BattleScreen {
       if (now - this.endIdleAt > 600) this.host.finish(this.end);
     }
     const fade = 1 - Math.min(1, (now - this.startAt) / 400);
-    if (fade > 0) ui.box(0, 0, 800, 600, `rgba(0,0,0,${fade.toFixed(2)})`, true);
+    if (fade > 0) ui.box(SCENE_X0, 0, SCENE_X1, 600, `rgba(0,0,0,${fade.toFixed(2)})`, true);
   }
 
   /** 快速战斗的一帧：播完排队的动画（静音、快进），轮到下指令就马上照战斗设定下；打完回到地图。只在画面上方写一行字 */
