@@ -384,10 +384,21 @@ func (w *World) jankenReply(p, n *entity, seq, button int, sel string) {
 			itemKey, warpKey, word = "LoseItem", "LoseWarp", "输了"
 		}
 		if spec, ok := data.ArgField(arg, itemKey); ok { // NPC_EventAddItem
+			need := 0
+			for _, nd := range parseNeeds(spec, ",", false) {
+				if w.game.Items[nd.ID] != nil {
+					need += max(1, nd.N)
+				}
+			}
+			if w.freeBagSlots(p) < need { // 先数要发几件，道具栏放不下就一件不发（照 EventAddItem 的规矩）
+				w.sysMsg(p, "物品栏空间不足！！", colorYellow)
+				return
+			}
 			for _, nd := range parseNeeds(spec, ",", false) {
 				if def := w.game.Items[nd.ID]; def != nil {
 					for range max(1, nd.N) {
 						w.addItem(p.inv, w.newItem(def))
+						w.sysMsg(p, "拿到"+def.Name+"。", colorWhite)
 					}
 				}
 			}
