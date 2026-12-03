@@ -187,6 +187,18 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	w.cancelTrade(m)
 	m.clearAction()
+	if isClone(m) { // 强力伴侣（额外新功能）：复制体进每场战斗都自己回满血气（本体与宠物各 70% 的上限）
+		c := m.char
+		if maxHP, maxMP := w.maxHPMP(m); maxHP > 0 {
+			c.HP, c.MP = maxHP, maxMP
+		}
+		if sp := m.pets.Pets[m.pets.Battle]; sp != nil {
+			d, _ := w.petDerive(sp)
+			if d.HP > 0 {
+				sp.HP = d.HP
+			}
+		}
+	}
 	b := room.b
 	p := w.playerFighter(m, slot)
 	b.Add(p)
