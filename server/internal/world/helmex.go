@@ -119,7 +119,7 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 		if g == nil || m == nil {
 			return
 		}
-		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」吗？", r.count, m.Name, g.Name)
+		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」（%s）吗？", r.count, m.Name, g.Name, strings.TrimSpace(g.Memo))
 		w.sendWindow(p, n, "message", BtnYesNo, hxVerify, npcText(text))
 		p.window.cost, p.window.event = sel, 0 // 确认窗上记选了第几条
 	case hxVerify:
