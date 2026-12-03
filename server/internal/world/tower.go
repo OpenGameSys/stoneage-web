@@ -1,6 +1,6 @@
 // 楼层挑战（刷楼）：福利商店旁的「楼层挑战使者」把玩家送进挑战大本营（40001），
 // 每层的守卫 NPC（数据文件里的 NPCEnemy，道场模式）打赢后自动传下一层，5 层打完传到
-// 5F 的「挑战奖励官」旁。必须打通关（打赢最终守卫被传到奖励官旁）才有领奖资格，
+// 5 层的「挑战奖励官」旁。必须打通关（打赢最终守卫被传到奖励官旁）才有领奖资格，
 // 每轮只能领一次，领完（或没资格对话）自动送回渔村。
 package world
 
@@ -11,14 +11,41 @@ import (
 // 挑战楼层与奖励（tower.create 配套）。
 const (
 	towerSeq   = 560  // 窗口编号（避开原版已用的 seq）
-	towerRate1 = 5    // 润泽手环的机率（%），剩下的在三件宝箱里随机
 	towerHomeF = 2000 // 领完奖送回的渔村落点（挑战使者旁）
 	towerHomeX = 69
 	towerHomeY = 67
 )
 
-// 奖励池：[0] 是稀有奖（towerRate1%），其余均分。
-var towerRewards = []int{22686, 32780, 32782, 32781} // 润泽手环、铠10宝箱、手环7宝箱、兜11宝箱
+// 奖励分四档，rate 是千分比（每项的机率）：技能罐头按档位给（稀稀稀有 0.4%/项、稀稀有 0.2%/项、稀有 1%/项），
+// 没中技能时剩下的机率在合成宠物装备 10 级里均分。
+type towerReward struct {
+	rate int    // 千分比机率
+	name string // 提示里显示的名字
+	item int    // 道具号（罐头或装备）
+}
+
+var towerRewards = []towerReward{
+	{4, "撕裂伤口3罐头", 33001},
+	{4, "憎恨罐头", 33005},
+	{4, "嗜血技3罐头", 33006},
+	{4, "雪地藏迹罐头", 33007},
+	{4, "浴血狂袭罐头", 33008},
+	{4, "MP攻击3罐头", 33009},
+	{2, "撕裂伤口2罐头", 33000},
+	{2, "T五段攻击罐头", 33003},
+	{2, "T一击必杀改罐头", 33004},
+	{10, "撕裂伤口1罐头", 2240},
+	{10, "狂暴攻击罐头", 33002},
+	// 其余（94.5%）：合成宠物装备 10 级一件（各部位均分，头/牙/胸/背/爪/双足/四足/鳍）
+	{118, "合成头套10", 21500},
+	{118, "合成牙套10", 21509},
+	{118, "合成胸甲10", 21527},
+	{118, "合成背甲10", 21536},
+	{118, "合成爪套10", 21518},
+	{118, "合成脚防具10(2)", 21545},
+	{118, "合成脚防具10(4)", 21554},
+	{124, "合成鳍护套10", 21563},
+}
 
 // towerEntryTalk 是楼层挑战使者的对话：弹确认窗。
 func (w *World) towerEntryTalk(p, n *entity) {
@@ -46,21 +73,36 @@ func (w *World) towerRewardTalk(p, n *entity) {
 		return
 	}
 	w.sendWindow(p, n, "message", BtnYesNo, towerSeq,
-		npcText(fmt.Sprintf("%s\n\n恭喜打通全部楼层！要领取一份随机奖励吗？（%d%% 是润泽手环，其余是铠10宝箱、手环7宝箱、兜11宝箱之一）\n\n（领取后会被送回渔村，每轮只能领一次）", n.name, towerRate1)))
+		npcText(fmt.Sprintf("%s\n\n恭喜打通全部楼层！要领取一份随机奖励吗？\n\n稀稀稀有奖 0.4%%/项：撕裂伤口3、憎恨、嗜血技3、雪地藏迹、浴血狂袭、MP攻击3（宠技罐头）\n\n稀稀有奖 0.2%%/项：撕裂伤口2、T五段攻击、T一击必杀改（宠技罐头）\n\n稀有奖 1%%/项：撕裂伤口1、狂暴攻击（宠技罐头）\n\n其余：合成宠物装备 10 级一件（头套 / 牙套 / 胸甲 / 背甲 / 爪套 / 脚防具 / 鳍护套随机）\n\n（罐头对宠物使用就能学会技能；领取后会被送回渔村，每轮只能领一次）", n.name)))
 }
 
 // towerRewardReply 确认后按机率发奖，发完清掉资格并送回渔村。
+// 罐头放进具栏，10 级装备也放进具栏；发之前先看道具栏，技能罐头还要宠物栏有空位（学技能要选宠物）。
 func (w *World) towerRewardReply(p, n *entity, win *npcWindow, button int) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 || button&BtnYes == 0 || !p.towerWon {
 		return
 	}
-	id := towerRewards[0]
-	if w.rnd.IntN(100) >= towerRate1 { // 没中稀有奖：三件宝箱均分
-		id = towerRewards[1+w.rnd.IntN(len(towerRewards)-1)]
+	roll := w.rnd.IntN(1000) // 千分比
+	var pick *towerReward
+	sum := 0
+	for i := range towerRewards {
+		sum += towerRewards[i].rate
+		if roll < sum {
+			pick = &towerRewards[i]
+			break
+		}
 	}
-	def := w.game.Items[id]
+	if pick == nil { // 机率表写漏时兜底给装备
+		pick = &towerRewards[len(towerRewards)-1]
+	}
+	def := w.game.Items[pick.item]
 	if def == nil {
 		return
+	}
+	// 技能罐头要对宠物使用（选技能栏），宠物栏满的话学了也用不了，先拒掉
+	if def.UseFunc == "ITEM_useSkillCanned" && p.pets.free() < 0 {
+		w.sysMsg(p, "宠物栏满了，腾出空位再来领技能罐头。", colorYellow)
+		return // 资格保留
 	}
 	if w.addItem(p.inv, w.newItem(def)) < 0 {
 		w.sysMsg(p, "道具栏满了，请清理后再来领奖。", colorYellow)
