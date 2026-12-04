@@ -54,7 +54,7 @@ export class Mouse {
       if (e.button === 2) this.rightClicked = true;
     });
     addEventListener("mouseup", () => { this.down = false; });
-    canvas.addEventListener("mouseleave", () => { this.x = this.y = -1; });
+    canvas.addEventListener("mouseleave", () => { this.x = this.y = -1e9; }); // 不在画布上：比宽屏左边界（−400）更小的哨兵
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 }

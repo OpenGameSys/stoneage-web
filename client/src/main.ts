@@ -922,7 +922,9 @@ class FieldScreen implements Screen {
     // 自动遇敌是服务端的 stay 标记，客户端这边不用每帧做事
 
     // 鼠标操作（原版 map.cpp moveProc / drawGrid / turnAround）
-    const onField = mouse.x >= 0 && !modal && !ui.overUi() && f.self !== null && !battle;
+    // 宽屏时场景向两端加宽（界面座标最多 −400..1200），左侧延伸区是负座标：mouse.x 只要求不是"鼠标不在画布上"
+    // 的 −1（sceneW/2 是场景实际覆盖的左边界，mouse.x 不会小于它），点击照样换算成格子走路
+    const onField = mouse.x >= -renderer.sceneW / 2 + 100 && !modal && !ui.overUi() && f.self !== null && !battle;
     const grid = onField ? f.screenToGrid(mouse.x, mouse.y, 400, 324) : null;
     // 按住左键 1 秒（MOVE_MODE_CHANGE_TIME）进入跟随模式：每 250ms 朝光标所在格重新走，再点一下退出
     if (mouse.down && onField && now - mouse.downAt >= 1000) this.moveMode = true;
