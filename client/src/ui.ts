@@ -38,7 +38,7 @@ export interface Box { x1: number; y1: number; x2: number; y2: number; color: st
 export interface Pic { canvas: HTMLCanvasElement; x: number; y: number; }
 
 export class Mouse {
-  x = -1; y = -1; down = false; clicked = false; rightClicked = false;
+  x = -1e9; y = -1e9; down = false; clicked = false; rightClicked = false; // 不在画布上：比宽屏左边界（−400）更小的哨兵
   downAt = 0; // 左键按下的时刻（原版 mouseLeftPushTime 用）
   attach(canvas: HTMLCanvasElement) {
     const pos = (e: MouseEvent) => {
