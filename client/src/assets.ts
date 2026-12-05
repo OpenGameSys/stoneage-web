@@ -2,6 +2,7 @@
 // 取图接口是同步的：数据没到就返回 null 并在后台开始加载，下一帧再画。
 
 import type { Renderer, Texture } from "./renderer.ts";
+import { initResCache, resFetch } from "./rescache.ts";
 
 export interface ImageEntry { set: number; page: number; x: number; y: number; w: number; h: number; ox: number; oy: number; }
 export interface AnimAction { dir: number; type: number; ticks: number; freeze?: number; frames: [number, number, number, number][]; }
@@ -9,6 +10,45 @@ export interface AnimDef { id: number; actions: AnimAction[]; pages: string[]; }
 
 export const ANIM = { ATTACK: 0, DAMAGE: 1, DEAD: 2, STAND: 3, WALK: 4, HAND: 6, GUARD: 10, THROW: 12 }; // loadsprbin.h ANIM_LIST
 const SETS = ["i8", "rgba"];
+
+// 资源包里缺失的战斗形象 → 相近的替代形象：这些是后来补丁包的图，原始素材里没有（进去会变成看不见的
+// "空气怪"，battle.ts drawFighters 只能画"？"虚框）。按外观找了现有资源里同类的东西顶替：
+const SPRITE_FALLBACK: Record<number, number> = {
+  // 矿石 / 采集点（原图号在图像清单里有但 tiles 表没有，走 SPRITE_FALLBACK_TILE）
+  // 卡龙系（绿106200/火106201/凤106202/蓝106203/卡龙翼等）→ 冰龙 106069
+  106200: 106069, 106201: 106069, 106202: 106069, 106203: 106069,
+  // 霸系王狮（106212-106215）→ 斑黑虎 105988；金影豹 106430 → 白影豹 106035
+  106212: 105988, 106213: 105988, 106214: 105988, 106215: 105988,
+  106430: 106035,
+  // 帖伊诺斯 / 所伊朵 / 尼迪克系（106388-106392）→ 帖伊诺斯 101819
+  106388: 101819, 106389: 101819, 106390: 101819, 106391: 101819,
+  106338: 100907,
+  // 草泥马（106392/106405）→ 羊咩咩 101014；机械虎 106700 → 斑黑虎；机械雷/白雷（106713/106738）→ 特雷克洛 101542
+  106392: 101014, 106405: 101014, 106700: 105988, 106713: 101542, 106738: 101542,
+  // 2D朱雀 / 2D机朱雀（106431/106444）→ 菲奇亚 101616
+  106431: 101616, 106444: 101616,
+  // 绿斑虎 102090 → 斑黑虎；黄金机暴 102166 / Q版机暴 102253 → 银暴 105940；怪兽系（102459-102498）→ 米乐多 102077
+  102090: 105988, 102166: 105940, 102253: 105940,
+  102459: 102077, 102472: 102077, 102485: 102077, 102498: 102077,
+  // 佩鲁夏 / 夏贝卡 / 人龙 / 月多多系（1030xx、1040xx 段整段缺失）→ 普鲁夏 100871、米多多 102075
+  103019: 100871, 103021: 100871, 103038: 100871, 103044: 100871, 103045: 100871,
+  103048: 102066, 103049: 100871, 103051: 100871, 103053: 100871, 103069: 100871,
+  103070: 100871, 103072: 100871, 103074: 100871, 103075: 100871, 103076: 101963,
+  103077: 101963, 103078: 101963, 103079: 101963, 103091: 100871, 103092: 100871,
+  103093: 100871, 103095: 100871, 103097: 100871, 103098: 102066, 103108: 100871,
+  103110: 100871, 103125: 102075, 103143: 100871, 103144: 100871, 103148: 100871,
+  103154: 100871, 103156: 100871, 103158: 100871, 103165: 100871,
+  104000: 100871, 104104: 100871, 104109: 100871, 104112: 100871, 104115: 100871,
+  104118: 100871, 104121: 100871, 104132: 100871, 104135: 100871,
+  104512: 100871, 104513: 100871, 104530: 100871, 104545: 100871,
+  105589: 106073, 110050: 100871, 110135: 100907,
+  // 溶岩奈巴特 / 卡帝亚蒙系（1303xx）→ 暗夜 106073
+  130301: 106073, 130302: 106073, 130306: 106073, 130307: 106073,
+  // 矿石 / 采集点：火山巨岩 10812 → 吉岩矿、药草 13217 → 特级矿石、小火山口 15323 → 特级矿石、
+  // 绿/蓝水晶矿石（15527/15543）→ 一级矿石、红水晶矿石 15575 → 特级矿石、黄水晶矿石 15607 → 一级矿石
+  //（它们 sprite < 100000 本来走静态图号分支、图又不在 tiles 表；映射到矿石动画反而有完整动作）
+  10812: 100470, 13217: 100469, 15323: 100469, 15527: 100471, 15543: 100471, 15575: 100469, 15607: 100471,
+};
 
 // 显存里的图集页：没用了很久、总量超过 gpuBudget 时先释放（core 是登录前预加载的界面页，不释放）
 interface PageSlot { tex: Texture | null; used: number; core: boolean; }
@@ -41,8 +81,9 @@ export class Assets {
 
   /** 启动时：manifest、地图图号表、调色板、二进制索引（progress 是 0..1 的下载进度） */
   async init(progress: (p: number) => void = () => {}) {
-    this.manifest = await (await fetch(this.root + "manifest.json")).json();
-    const t = await (await fetch(this.root + "tiles.json")).json();
+    await initResCache(this.root); // 先取资源 md5 清单（no-cache 很小），之后资源没变就不重新下载
+    this.manifest = JSON.parse(await (await resFetch(this.root + "manifest.json")).text());
+    const t = JSON.parse(await (await resFetch(this.root + "tiles.json")).text());
     for (const r of t.tiles as number[][]) {
       this.tileIndex.set(r[0], r[1]);
       if (r[2] > 1 || r[3] > 1) this.tileSize.set(r[0], [r[2], r[3]]);
@@ -53,11 +94,11 @@ export class Assets {
   }
 
   private async loadIndex(progress: (p: number) => void) {
-    const res = await fetch(this.root + "index.bin.gz");
-    if (!res.ok || !res.body) throw new Error(`index.bin.gz: ${res.status}`);
-    const total = Number(res.headers.get("Content-Length") ?? 0);
+    // 走 resFetch（md5 与服务器清单一致就直接用 IndexedDB 缓存，不下载）；进度按压缩 blob 的读取近似算
+    const blob = await resFetch(this.root + "index.bin.gz");
+    const total = blob.size || 0;
     let got = 0;
-    const counted = res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    const counted = blob.stream().pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) { got += chunk.byteLength; if (total) progress(got / total); ctl.enqueue(chunk); },
     }));
     const buf = await new Response(counted.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
@@ -125,7 +166,7 @@ export class Assets {
     const chunk = this.chunks.get(c);
     if (chunk === undefined) {
       this.chunks.set(c, null);
-      this.load(fetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.json()).then((j) => { this.chunks.set(c, j.img); }));
+      this.load(resFetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.json()).then((j) => { this.chunks.set(c, j.img); }));
       return null;
     }
     if (chunk === null) return null;
@@ -185,7 +226,7 @@ export class Assets {
     for (let i = 0; !e && i < 50; i++) { await new Promise((r) => setTimeout(r, 50)); e = this.image(idx); }
     if (!e || e.page < 0) return null;
     const load = async (url: string) => {
-      const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+      const bmp = await createImageBitmap(await resFetch(url), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d")!;
       g.drawImage(bmp, 0, 0);
       return g.getImageData(0, 0, bmp.width, bmp.height);
@@ -211,6 +252,8 @@ export class Assets {
   anim(id: number): AnimDef | null {
     const a = this.anims.get(id);
     if (a !== undefined) return a;
+    // 资源包里没有这个动画（补丁包的形象）时用相近的替代形象，不然战斗里是看不见的空气怪
+    id = SPRITE_FALLBACK[id] ?? id;
     if (this.index) {
       const o = this.animAt.get(id);
       const def = o === undefined ? null : this.decodeAnim(o);
@@ -219,7 +262,7 @@ export class Assets {
       return def;
     }
     this.anims.set(id, null);
-    this.load(fetch(`${this.root}anim/${id}.json`).then((r) => r.json()).then((j: AnimDef) => {
+    this.load(resFetch(`${this.root}anim/${id}.json`).then((r) => r.json()).then((j: AnimDef) => {
       this.anims.set(id, j);
       for (const p of j.pages) { const [s, n] = p.split("/"); this.page(SETS.indexOf(s), Number(n)); }
     }));

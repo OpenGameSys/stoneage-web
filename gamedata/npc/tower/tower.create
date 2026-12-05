@@ -1,0 +1,85 @@
+NPCCREATE
+# 楼层挑战入口（渔村 70,68（与福利商店 70,67 同列），福利商店旁），确认后传进 1F（40001）
+{
+floorid=2000
+borncorner=70,68,70,68
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=楼层挑战使者
+enemy=npcgen_tower|
+}
+# 挑战大本营 1F 守卫（120 级 + 宠物），打赢传 2F
+{
+floorid=40001
+borncorner=5,5,5,5
+time=0
+createnum=1
+dir=2
+ignoreinvincible=1
+graphicname=100091
+name=守卫者·一
+enemy=sb_dou|file:tower/guard1.arg
+}
+# 挑战大本营 2F 守卫（128 级 + 宠物），打赢传 3F
+{
+floorid=40002
+borncorner=5,5,5,5
+time=0
+createnum=1
+dir=2
+ignoreinvincible=1
+graphicname=100091
+name=守卫者·二
+enemy=sb_dou|file:tower/guard2.arg
+}
+# 挑战大本营 3F 守卫（135 级 + 宠物），打赢传 4F
+{
+floorid=40003
+borncorner=5,5,5,5
+time=0
+createnum=1
+dir=2
+ignoreinvincible=1
+graphicname=100091
+name=守卫者·三
+enemy=sb_dou|file:tower/guard3.arg
+}
+# 挑战大本营 4F 守卫（140 级 + 宠物），打赢传 5F
+{
+floorid=40004
+borncorner=5,5,5,5
+time=0
+createnum=1
+dir=2
+ignoreinvincible=1
+graphicname=100091
+name=守卫者·四
+enemy=sb_dou|file:tower/guard4.arg
+}
+# 挑战大本营 5F 最终守卫（145 级 + 145 级宠物），打赢传奖励官旁
+{
+floorid=40005
+borncorner=5,5,5,5
+time=0
+createnum=1
+dir=2
+ignoreinvincible=1
+graphicname=100091
+name=守卫者·五
+enemy=sb_dou|file:tower/guard5.arg
+}
+# 挑战大本营 5F 的奖励官，打完最终守卫对话领奖
+{
+floorid=40005
+borncorner=8,2,8,2
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=挑战奖励官
+enemy=npcgen_towerreward|
+}

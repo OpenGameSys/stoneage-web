@@ -7,6 +7,11 @@ import type { Quad } from "./renderer.ts";
 
 export const OFFSET_640: [number, number] = [80, 60];
 
+// 宽屏时场景逻辑宽度最多加宽到 1600（renderer 的 SCENE_MAX_W），所有 quad 统一右移居中后，
+// 场景在界面座标里覆盖 −400 .. 1200：全屏遮罩（挡点击的 hitBox、进出场黑幕、暗化背景）盖到这个范围，
+// 两端延伸区的点击才不会被漏到地图上
+export const SCENE_X0 = -400, SCENE_X1 = 1200;
+
 // 原版文字调色（loadrealbin.h FontPal）
 export const FONT = {
   WHITE: "#ffffff", AQUA: "#00ffff", PURPLE: "#ff00ff", BLUE: "#4848fa", YELLOW: "#ffea39",
@@ -33,13 +38,14 @@ export interface Box { x1: number; y1: number; x2: number; y2: number; color: st
 export interface Pic { canvas: HTMLCanvasElement; x: number; y: number; }
 
 export class Mouse {
-  x = -1; y = -1; down = false; clicked = false; rightClicked = false;
+  x = -1e9; y = -1e9; down = false; clicked = false; rightClicked = false; // 不在画布上：比宽屏左边界（−400）更小的哨兵
   downAt = 0; // 左键按下的时刻（原版 mouseLeftPushTime 用）
   attach(canvas: HTMLCanvasElement) {
     const pos = (e: MouseEvent) => {
-      const r = canvas.getBoundingClientRect(); // 画布的像素数跟着显示大小变（fitView），滑鼠要换算成 800×600 的逻辑座标
-      this.x = (e.clientX - r.left) * (800 / r.width);
-      this.y = (e.clientY - r.top) * (600 / r.height);
+      const r = canvas.getBoundingClientRect(); // 画布铺满窗口（宽屏时场景加宽、UI 居中用的是同一套 800×600 界面座标），滑鼠换算回逻辑座标；点到 4:3 区域外的地图时 x 会超出 0..800
+      const s = Math.min(r.width / 800, r.height / 600);
+      this.x = (e.clientX - r.left - (r.width - 800 * s) / 2) / s;
+      this.y = (e.clientY - r.top - (r.height - 600 * s) / 2) / s;
     };
     canvas.addEventListener("mousemove", pos);
     canvas.addEventListener("mousedown", (e) => {
@@ -48,7 +54,7 @@ export class Mouse {
       if (e.button === 2) this.rightClicked = true;
     });
     addEventListener("mouseup", () => { this.down = false; });
-    canvas.addEventListener("mouseleave", () => { this.x = this.y = -1; });
+    canvas.addEventListener("mouseleave", () => { this.x = this.y = -1e9; }); // 不在画布上：比宽屏左边界（−400）更小的哨兵
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   }
 }
@@ -118,7 +124,9 @@ export class Ui {
    * 悬停时照原版 HitMouseCursor（hitFlag 2）在图外围 2 像素画闪烁的框；highlight 为 false 相当于 hitFlag 1。
    */
   image(num: number, x: number, y: number, id?: string, rawIndex = false, highlight = true): boolean {
-    const idx = rawIndex || num >= 1000000 ? num : this.assets.tile(num);
+    // 道具图标不是地图图号（自定义道具的图标号如 50048 不在图号表里），表里查不到就当图像索引用：
+    // 图像索引里没有这张图时 image() 回 null，仍然什么都不画
+    const idx = rawIndex || num >= 1000000 ? num : this.assets.tile(num) ?? num;
     if (idx === undefined) return false;
     const e = this.assets.image(idx);
     if (!e || e.page < 0) return false;
@@ -243,11 +251,25 @@ export function fitView(canvas: HTMLCanvasElement) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
 
-/** 2D 覆盖层：字与方框按实际像素画（800×600 的字被拉大后，字和 1 像素的黑色阴影会糊成重影），逻辑座标仍是 800×600 */
+/** 2D 覆盖层：字与方框按实际像素画（800×600 的字被拉大后，字和 1 像素的黑色阴影会糊成重影），逻辑座标仍是 800×600。
+ * 画布铺满窗口、比例不是 4:3 时（renderer 的场景在黑边处画边缘延伸），UI 保持 4:3 等比缩放、居中——不把界面拉变形。
+ * 返回 UI 区域在画布 CSS 尺寸里的位置与大小（供鼠标换算）。 */
 export function fitOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
-  const [w, h] = trackDeviceSize(canvas, 3200, 2400);
+  const [w, h] = trackDeviceSize(canvas, 4096, 4096);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  ctx.setTransform(canvas.width / 800, 0, 0, canvas.height / 600, 0, 0);
+  const scale = Math.min(w / 800, h / 600);
+  const tx = (w - 800 * scale) / 2, ty = (h - 600 * scale) / 2;
+  ctx.setTransform(scale, 0, 0, scale, tx, ty);
+  const r = canvas.getBoundingClientRect();
+  return { scale, tx: tx * r.width / w, ty: ty * r.height / h, w: 800 * scale * r.width / w, h: 600 * scale * r.height / h };
+}
+
+/** 清空 2D 覆盖层的整个画布（transform 已按 fitOverlay 居中缩放，clearRect(0,0,800,600) 只清得掉中央的 UI 区域） */
+export function clearOverlay(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D) {
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 }
 
 /** 把界面的文字与方框画到 2D 覆盖层。原版是字右下错开 1 像素的黑影；放大后错开的黑影在浅色背景上看起来像重影，
@@ -315,11 +337,13 @@ export class InputBox {
 
   layout() {
     const r = this.canvas.getBoundingClientRect(), p = this.canvas.parentElement!.getBoundingClientRect();
-    const k = r.width / 800; // 逻辑座标 → CSS 像素
+    // 逻辑座标 → CSS 像素：UI 4:3 等比缩放居中（fitOverlay 同款换算），宽屏时输入框跟着居中的画面走
+    const s = Math.min(r.width / 800, r.height / 600);
     const [x, y, w, h] = this.rect;
     Object.assign(this.el.style, {
-      left: `${r.left - p.left + x * k}px`, top: `${r.top - p.top + y * k}px`,
-      width: `${w * k}px`, height: `${h * k}px`, fontSize: `${FONT_SIZE * k}px`,
+      left: `${r.left - p.left + (r.width - 800 * s) / 2 + x * s}px`,
+      top: `${r.top - p.top + (r.height - 600 * s) / 2 + y * s}px`,
+      width: `${w * s}px`, height: `${h * s}px`, fontSize: `${FONT_SIZE * s}px`,
     });
   }
 

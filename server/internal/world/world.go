@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	ViewRadius   = 16                     // 视野半径（格）。原客户端一屏约 ±13 格，多留几格避免边缘闪现
+	ViewRadius   = 26                     // 视野半径（格）。原客户端一屏约 ±13 格；H5 宽屏时画面加宽到 1600（两端各多 300 逻辑像素 ≈ ±25 格），多留几格避免边缘闪现
 	MinStepGap   = 200 * time.Millisecond // 两步之间的最短间隔（客户端每步约 260ms）
 	StepBurst    = 3                      // 允许网络抖动造成的连续快步数
 	MaxMapReq    = 64                     // 一次 MapReq 的最大边长
@@ -36,7 +36,10 @@ const (
 	SaveInterval = 30 * time.Second
 	// 多久按 SA 时间检查一次 TimeMan 的图（原版是周围有人动作时 NPC_TimeManWatch 检查；一个 SA 时约 5.3 秒）
 	timeManInterval = 5 * time.Second
-	npcIDBase       = 1_000_000
+	// stayEncountInterval 是原地遇敌的节拍（CHAR_BattleStayLoop，原版 2.5 秒；这里 8 秒，
+	// 要给战斗结果窗口留够时间——太密的话结果窗口刚弹出来就被下一场战斗盖掉，看不到经验）
+	stayEncountInterval = 8 * time.Second
+	npcIDBase           = 1_000_000
 )
 
 // Client 是世界向一个在线玩家发送消息的出口（由网络层实现）。
@@ -84,6 +87,7 @@ type entity struct {
 	questDirty       bool         // 任务旗标改过、任务日志还没重送（quest.go）
 	questSig         string       // 上次送出的任务日志签名（道具栏变动后比对，quest.go refreshQuests）
 	muteUntil        time.Time    // GM 的 /mute：这之前不能说话（不存档）
+	towerWon         bool         // 楼层挑战打赢了 5F 最终守卫（tower.go）：领奖资格，领完或下线消失（不存档）
 	mind             int          // 留在头上的心情图示（CHAR_MIND_NUM：睡觉 / 咖啡 / 强调）
 	worldSentAt      time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens       float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
@@ -103,6 +107,7 @@ type entity struct {
 	ground    *ground            // 地上的道具 / 石币 / 宠物才有（ground.go）
 	addExp    addExp             // 智慧之果（itemuse.go）
 	metamo    *metamoState       // 变身中（itemuse.go）
+	partner   *entity            // 强力伴侣的复制体记号：指向本体（本体这个字段为 nil）
 	level     int                // 地上的宠物的等级（滑鼠停着时显示）
 }
 
@@ -129,7 +134,9 @@ type World struct {
 	rnd        *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
+	partnerSeq       int  // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
 	partyWarping     bool // 正在把队员跟着队长传送
+	remoteWindow     bool // 正在发远程接任务的 NPC 窗口（QuestTake）：exchangeReply 不检查与 NPC 的距离
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
 	// GMs 是 config.yaml 的 gms：这些账号（登录用的账号名，不分大小写）上线的角色是 GM，
 	// 有 GM 指令选单、能用 GM 指令（gm.go）；别的玩家收不到选单，送来的指令也不执行
@@ -141,6 +148,7 @@ type World struct {
 	buses     []*entity         // 会走动的 NPC（bus.go tickBuses）
 	warPlace  map[int]*warPlace // 对战场的位置（fmwar.go warPlaces，算一次）
 	qhints    map[int]string    // 事件编号 → 相关 NPC 的提示（quest.go questHints，算一次）
+	qnpcs     []proto.QuestNpc  // 全部任务交换 NPC 的名字与楼层（quest.go questNpcs，算一次）
 	qsettable map[int]bool      // 资料里有办法设起来的事件（quest.go questSettable，算一次）
 	floorVers map[int]string    // 楼层资料的版本（floorVer，客户端拿它决定本机存的地图还能不能用）
 
@@ -223,6 +231,8 @@ func (w *World) Run(ctx context.Context) {
 	defer save.Stop()
 	clock := time.NewTicker(timeManInterval)
 	defer clock.Stop()
+	stayTick := time.NewTicker(stayEncountInterval)
+	defer stayTick.Stop()
 	busStep := w.Rules.BusStep
 	if busStep <= 0 {
 		busStep = busLoopTime
@@ -257,6 +267,8 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.sweepGround)
 			w.safe(w.tickPlayers)
 			w.safe(w.tickWars)
+		case <-stayTick.C:
+			w.safe(w.stayEncountTick)
 		}
 	}
 }
@@ -362,6 +374,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.loginAttach(e) // CHAR_login：装着的道具执行 attachfunc（太阳神 / 月亮首饰）
 		w.sendPets(e)
 		w.sendQuests(e)
+		w.sendPoints(e) // 账号积分（积分商城显示用）
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
@@ -436,6 +449,7 @@ func (w *World) Leave(charID int, cl Client) {
 }
 
 func (w *World) leave(e *entity) {
+	w.cleanupClones(e) // 强力伴侣：本体下线，复制体一起收回
 	w.abandonBattle(e)
 	w.cancelTrade(e)
 	w.vendorClear(e)
@@ -491,7 +505,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		w.broadcastMove(e)
 		w.partyFollow(e, ox, oy)
 		w.petFollowStep(e) // 溜着的宠物跟上来
-		e.stay = false // 走一步就不再原地遇敌（clearStayEncount）
+		e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
 		w.rollEncounter(e)
 	})
 }
@@ -506,14 +520,30 @@ func (w *World) walkSpeed() float64 {
 
 // battleSpeedPct 是 rules.battleSpeed 的百分比（BattleStart.speed，客户端 battle.ts 用它加速演出）。
 func (w *World) battleSpeedPct() int {
-	if w.Rules.BattleSpeed <= 0 {
+	return w.speedPct(w.Rules.BattleSpeed)
+}
+
+// speedPct 是速度倍数的百分比（BattleStart 的 speed 类栏位都是它）：没设或非正数当 1（100%）。
+func (w *World) speedPct(v float64) int {
+	if v <= 0 {
 		return 100
 	}
-	return int(w.Rules.BattleSpeed*100 + 0.5)
+	return int(v*100 + 0.5)
 }
 
 // clientStepMs 是客户端自己走一格要用的毫秒数（EnterFloor.step）：原版 260 ms 除以速度倍数。
 func (w *World) clientStepMs() int { return int(260/w.walkSpeed() + 0.5) }
+
+// sendStepMs 把现在的走路步速广播给所有不在战斗 / 观战里的玩家（StepMs；战斗中的出战斗时按 EnterFloor 的 step 生效）。
+// /wspeed 改 Rules.WalkSpeed 后调用，立即生效。
+func (w *World) sendStepMs() {
+	msg := &proto.StepMs{Step: w.clientStepMs()}
+	for _, e := range w.players {
+		if e != nil && e.client != nil && e.fight == nil && e.watch == nil {
+			e.client.Send(msg)
+		}
+	}
+}
 
 // takeStepToken 是简单的令牌桶：平均不快于 MinStepGap / walkSpeed 一步，允许 StepBurst 步的突发。
 func (w *World) takeStepToken(e *entity) bool {
@@ -671,6 +701,12 @@ func (w *World) Talk(charID, npcID int) {
 			}
 			w.face(p, n)
 			w.npcEnemyTalk(p, n)
+		case "TowerEntry", "TowerReward":
+			w.towerTalk(p, n, n.npc.Function)
+		case "UpgradeMan":
+			w.upgradeTalk(p, n)
+		case "HelmEx":
+			w.helmExTalk(p, n)
 		case "Quiz":
 			if dist > 2 {
 				return
@@ -694,12 +730,19 @@ func (w *World) Talk(charID, npcID int) {
 		case "Transmigration":
 			// NPC_TransmigrationTalked：2 格内面对面（服务端替玩家转身）
 			if dist > 2 {
+				w.sysMsg(p, "离精灵王太远了，走近一点再说话。", colorWhite)
 				return
 			}
 			w.face(p, n)
 			w.transTalk(p, n)
 		case "ManorSman":
 			w.manorSmanTalk(p, n)
+		case "PointEx":
+			if dist > 2 {
+				return
+			}
+			w.face(p, n)
+			w.pointExTalk(p, n)
 		case "Scheduleman":
 			w.schedulemanTalk(p, n)
 		case "FMWarpMan":

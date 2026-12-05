@@ -29,19 +29,143 @@ func (w *World) questLog(e *entity) []proto.QuestEntry {
 		if j.Hint != "" {
 			hint = w.questHintText(j.Hint)
 		}
+		// 进行中的任务：提示换成"这一步该找谁"，找不到（比如 ACCEPT 段还差道具，exEventCheck 不成立）时
+		// 列还差的清单（questMissing），道具齐了那边条件就成立、提示切到那个 NPC
+		if ev := questRuleEvent(j.Rule); ev > 0 && e.eventNow(ev) {
+			if s := w.stepHint(e, ev); s != "" {
+				hint = s
+			} else if s := w.stepMissing(e, ev); s != "" {
+				hint = s
+			}
+		}
 		out = append(out, proto.QuestEntry{ID: j.ID, Name: j.Name, State: j.State, Hint: hint})
 	}
 	return out
 }
 
+// questRuleEvent：任务行条件里的事件编号（NOWEV= 优先，再 ENDEV=）。
+func questRuleEvent(rule string) int {
+	for _, key := range []string{"NOWEV=", "ENDEV="} {
+		for _, c := range strings.FieldsFunc(rule, func(r rune) bool { return r == ',' || r == '&' }) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(c), key); ok {
+				return data.Atoi(v)
+			}
+		}
+	}
+	return 0
+}
+
+// stepHint：进行中的任务现在这一步该找谁——参数里有 EventNo=ev、TYPE 含 ACCEPT、条件现在成立的任务交换 NPC。
+// 只看 ACCEPT 段（交任务 / 领奖那段）：REQUEST 段是接任务用的，条件（如 LV>0）接完也成立，会把人引回去找接任务的。
+// 接了任务还没到下一步时（比如要收集的道具还没齐），列"下一步"的 NPC；最多 3 个，找不到回 ""。
+func (w *World) stepHint(e *entity, ev int) string {
+	var out []string
+	for _, n := range w.stepAccept(e, ev, true) {
+		out = append(out, n.where)
+	}
+	return strings.Join(out, "、")
+}
+
+// stepMissing：进行中任务这一步还差什么——条件还不成立的 ACCEPT 段（差最少的组）说成"NPC名（楼层名）　还差：…"。
+func (w *World) stepMissing(e *entity, ev int) string {
+	for _, n := range w.stepAccept(e, ev, false) {
+		if n.missing != "" {
+			return n.where + "　还差：" + n.missing
+		}
+	}
+	return ""
+}
+
+// stepAccept：事件 ev 的 ACCEPT 段（要成立的：wantOK；要不成立的：!wantOK），每个 NPC 取一段，
+// 按差的多少排（差少的在前）。最多 3 个。
+func (w *World) stepAccept(e *entity, ev int, wantOK bool) []struct{ where, missing string; miss int } {
+	type hit struct {
+		where   string
+		missing string
+		miss    int
+	}
+	var list []hit
+	seen := map[string]bool{}
+	for _, es := range w.floors {
+		for _, n := range es {
+			if n.npc == nil || n.npc.Function != "ExChangeMan" || n.npc.Name == "" || seen[n.npc.Name] {
+				continue
+			}
+			for _, b := range strings.Split(n.npc.Arg, "EventEnd") {
+				if no, ok := data.ArgField(b, "EventNo"); !ok || data.Atoi(no) != ev {
+					continue
+				}
+				if typ, _ := data.ArgField(b, "TYPE"); !strings.Contains(typ, "ACCEPT") {
+					continue
+				}
+				where := n.npc.Name
+				if f := w.game.Floors[n.floor]; f != nil && f.Name != "" {
+					where += "（" + f.Name + "）"
+				}
+				if g := w.exEventCheck(e, b, n); (g > 0) == wantOK {
+					seen[n.npc.Name] = true
+					list = append(list, hit{where: where, miss: 0})
+					break
+				}
+				if !wantOK {
+					var miss []string
+					if miss = w.questMissing(e, b, n, ""); len(miss) == 0 {
+						continue // 做不到的段不列
+					}
+					seen[n.npc.Name] = true
+					list = append(list, hit{where: where, missing: strings.Join(miss, "；"), miss: len(miss)})
+					break
+				}
+			}
+			if len(list) >= 6 {
+				break
+			}
+		}
+		if len(list) >= 6 {
+			break
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].miss < list[j].miss })
+	if len(list) > 3 {
+		list = list[:3]
+	}
+	out := make([]struct{ where, missing string; miss int }, len(list))
+	for i, h := range list {
+		out[i] = struct{ where, missing string; miss int }{h.where, h.missing, h.miss}
+	}
+	return out
+}
+
 // sendQuests 把任务日志送给客户端，并清掉"旗标改过"的记号；记下这份清单的签名（refreshQuests 比对用）。
+// Npcs 是全部任务 NPC 的名字与楼层号（自动任务跨楼层导航用，客户端的 NpcListReq 也拿得到坐标，这里只补楼层号）。
 func (w *World) sendQuests(e *entity) {
 	e.questDirty = false
 	q := w.questLog(e)
 	e.questSig = questSig(q)
 	if e.client != nil {
-		e.client.Send(&proto.QuestLog{Quests: q, Available: w.availableQuests(e)})
+		e.client.Send(&proto.QuestLog{Quests: q, Available: w.availableQuests(e), Npcs: w.questNpcs()})
 	}
+}
+
+// questNpcs 是全部任务交换 NPC（名字 + 所在楼层），算一次。
+func (w *World) questNpcs() []proto.QuestNpc {
+	if w.qnpcs == nil {
+		seen := map[[2]any]bool{}
+		for floor, npcs := range w.game.NPCs {
+			for _, n := range npcs {
+				if n.Function != "ExChangeMan" || n.Name == "" {
+					continue
+				}
+				k := [2]any{n.Name, floor}
+				if seen[k] {
+					continue
+				}
+				seen[k] = true
+				w.qnpcs = append(w.qnpcs, proto.QuestNpc{Name: n.Name, Floor: floor})
+			}
+		}
+	}
+	return w.qnpcs
 }
 
 // availableQuests 是可以接的任务（额外新功能，原版的任务查询只列接了的）：所有任务交换 NPC（ExChangeMan）的 REQUEST 段里，
@@ -340,7 +464,7 @@ func (w *World) questNameOf(ev int) string {
 func questSig(q []proto.QuestEntry) string {
 	var b strings.Builder
 	for _, e := range q {
-		fmt.Fprintf(&b, "%d|%s;", e.ID, e.State)
+		fmt.Fprintf(&b, "%d|%s|%s;", e.ID, e.State, e.Hint) // hint 也在内：收集进度变了（还差的东西少了）提示要跟着变
 	}
 	return b.String()
 }
@@ -370,6 +494,54 @@ func (w *World) QuestReq(charID int) {
 			w.sendQuests(e)
 		}
 	})
+}
+
+// QuestTake 从任务窗口直接接任务（额外新功能）：id 是事件编号（availableQuests 列出的）。
+// 找到条件现在成立的那个任务交换 NPC，不限距离，照面对 NPC 一样的流程发"是否接受"的窗口；
+// 窗口上记下 remote：回传（exchangeReply）时不再检查与 NPC 的距离。
+func (w *World) QuestTake(charID, ev int) {
+	w.Do(func() {
+		p := w.players[charID]
+		if p == nil || p.busy() || p.window != nil {
+			return
+		}
+		n := w.questGiver(p, ev)
+		if n == nil {
+			return
+		}
+		w.face(p, n)
+		w.remoteWindow = true
+		w.exMsgDisp(p, n, exRequest, exState{})
+		w.remoteWindow = false
+	})
+}
+
+// questGiver 找事件 ev 现在可以接的任务交换 NPC（availableQuests 的条件：REQUEST 段、没有 KeyWord、
+// 事件还没接也没做完、exEventCheck 成立）。回传第一个找到的 NPC（同名 NPC 多处都有时效果一样）。
+func (w *World) questGiver(p *entity, ev int) *entity {
+	for _, es := range w.floors {
+		for _, n := range es {
+			if n.npc == nil || n.npc.Function != "ExChangeMan" || n.npc.Name == "" {
+				continue
+			}
+			for _, b := range strings.Split(n.npc.Arg, "EventEnd") {
+				no, ok := data.ArgField(b, "EventNo")
+				if !ok || data.Atoi(no) != ev || p.eventDone(ev) || p.eventNow(ev) {
+					continue
+				}
+				if typ, _ := data.ArgField(b, "TYPE"); !strings.Contains(typ, "REQUEST") {
+					continue
+				}
+				if _, kw := data.ArgField(b, "KeyWord"); kw {
+					continue
+				}
+				if w.exEventCheck(p, b, n) > 0 {
+					return n
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // questHintText：jobdaily_h5.txt 第 5 栏的提示："npc:名字" 换成 "名字（楼层名）"（同名的 NPC 都列，最多 3 个），其余原样。
@@ -448,4 +620,140 @@ func (w *World) questHints() map[int]string {
 		w.qhints[id] = strings.Join(l, "、")
 	}
 	return w.qhints
+}
+
+// ---------------- 自动任务（额外新功能）：跨楼层导航 ----------------
+
+// WarpRouteReq 是自动任务要的跨楼层移动（H5 新增）：npc 写了名字就直接把玩家传到那层同名 NPC 旁边的格子
+// （战斗 / 交易 / 摆摊中不动）；npc 没写时走旧路——BFS 楼层图（节点是楼层、边是传送点）回传逐步路线，
+// 传送点图到不了的目标层也直接传送（很多任务层原版只能靠传送员 NPC、巴士或剧情过去，自动任务"去找谁"，到了就行）。
+func (w *World) WarpRouteReq(charID int, to int, fromReq int, npc string) {
+	w.Do(func() {
+		p := w.players[charID]
+		if p == nil || w.game.Floors[to] == nil {
+			return
+		}
+		from := p.floor
+		if fromReq > 0 && w.game.Floors[fromReq] != nil { // 客户端指定起点（发起请求时所在层）
+			from = fromReq
+		}
+		if npc != "" { // 直接传送到 NPC 旁（同层只要离得远也传，不长途跋涉）
+			if !p.busy() && !(from == to && w.nearNPC(p, to, npc)) {
+				if x, y, ok := w.spotBesideNPC(to, npc); ok {
+					w.warpTo(p, to, x, y)
+				}
+			}
+			p.client.Send(&proto.WarpRoute{OK: true, Steps: nil})
+			return
+		}
+		steps := w.warpRoute(from, to)
+		if steps == nil && from != to {
+			// 传送点图到不了：直接传送到那层任务 NPC 旁边
+			if x, y, ok := w.spotBesideNPC(to, w.questNpcNameOn(to)); ok {
+				w.warpTo(p, to, x, y)
+			}
+			p.client.Send(&proto.WarpRoute{OK: false, Steps: nil})
+			return
+		}
+		out := make([]proto.WarpStep, len(steps))
+		for i, s := range steps {
+			out[i] = proto.WarpStep{Floor: s.from, X: s.x, Y: s.y, To: s.to}
+		}
+		p.client.Send(&proto.WarpRoute{OK: len(steps) > 0 || from == to, Steps: out})
+	})
+}
+
+// questNpcNameOn：楼层 to 上第一个任务交换 NPC 的名字（自动任务直达传送用）。
+func (w *World) questNpcNameOn(to int) string {
+	for _, n := range w.game.NPCs[to] {
+		if n.Function == "ExChangeMan" && n.Name != "" {
+			return n.Name
+		}
+	}
+	return ""
+}
+
+// nearNPC：同层传送的判定——玩家已经在目标 NPC 3 格内就不传（免得原地抖动）。
+func (w *World) nearNPC(p *entity, floor int, name string) bool {
+	x, y, ok := w.spotBesideNPC(floor, name)
+	return ok && max(abs(p.x-x), abs(p.y-y)) <= 3
+}
+
+// spotBesideNPC：楼层 floor 上名字为 name 的 NPC 旁边一格（在 NPC 与玩家现位置方向先试，四邻找可走格）。
+func (w *World) spotBesideNPC(floor int, name string) (int, int, bool) {
+	for _, es := range w.floors[floor] {
+		if es.npc == nil || es.npc.Name != name {
+			continue
+		}
+		for _, d := range [][2]int{{0, -1}, {1, 0}, {0, 1}, {-1, 0}} {
+			x, y := es.x+d[0], es.y+d[1]
+			if w.game.Tiles.Walkable(w.game.Floors[floor], x, y) {
+				return x, y, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+type warpStep struct {
+	from, x, y, to int
+}
+
+// warpRoute 算 from → to 的传送点序列（BFS，少转乘优先）。原地或到不了回 nil。
+func (w *World) warpRoute(from, to int) []warpStep {
+	if from == to {
+		return nil
+	}
+	// 楼层邻接：floor → 按格子排好的传送点（一个格子有几个传送点时都试）
+	type edge struct{ x, y, to int }
+	adj := map[int][]edge{}
+	for fl, pts := range w.game.Warps {
+		for pt, wp := range pts {
+			if wp.ToFloor <= 0 {
+				continue
+			}
+			adj[fl] = append(adj[fl], edge{pt[0], pt[1], wp.ToFloor})
+		}
+	}
+	prev := map[int][2]int{} // 楼层 → (上一层, 用的边序号)
+	prevQ := map[int]bool{from: true}
+	queue := []int{from}
+	for len(queue) > 0 {
+		fl := queue[0]
+		queue = queue[1:]
+		if fl == to {
+			break
+		}
+		for i, e := range adj[fl] {
+			if _, seen := prevQ[e.to]; seen {
+				continue
+			}
+			prevQ[e.to] = true
+			prev[e.to] = [2]int{fl, i}
+			queue = append(queue, e.to)
+		}
+	}
+	if _, ok := prevQ[to]; !ok || to == from {
+		return nil
+	}
+	// 回溯出路径
+	var path []int
+	for fl := to; fl != from; {
+		pv := prev[fl]
+		path = append([]int{fl}, path...)
+		fl = pv[0]
+	}
+	// 每段找上一层到这层的传送点格子
+	var out []warpStep
+	fl := from
+	for _, next := range path {
+		for _, e := range adj[fl] {
+			if e.to == next {
+				out = append(out, warpStep{fl, e.x, e.y, next})
+				break
+			}
+		}
+		fl = next
+	}
+	return out
 }

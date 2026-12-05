@@ -107,6 +107,20 @@ func (w *World) Mind(charID, icon int) {
 // clearAction：走路、开打、传送时动作取消（CHAR_WORKACTION = -1）。
 func (e *entity) clearAction() { e.act = 0 }
 
+// SetStayEncount 是恶魔宝石（额外新功能）的原地遇敌开关：与 ITEM_useEncounter 同一个 stay 标记，
+// 开着时站定不动也每 8 秒触发战斗（CHAR_BattleStayLoop）；走一步（world.go 的 move）就自动取消。
+func (w *World) SetStayEncount(charID int, on bool) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		// 战斗中也可以关（宝石在战斗画面里也画）：stay 只在 BattleStayLoop 里、fight == nil 时才起作用，
+		// 这里改标记本身不影响正在打的这场
+		e.stay = on
+	})
+}
+
 // talkAction 是 TalkAction：话里有动作的字就做那个动作。
 func (w *World) talkAction(e *entity, text string) {
 	for _, t := range talkActions {

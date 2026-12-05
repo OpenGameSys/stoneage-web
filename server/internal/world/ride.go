@@ -16,7 +16,6 @@ import (
 const (
 	RidePetLevel = 140 // getRidePetLevel：CHAR_LEARNRIDE 的初始值
 	RideLevel    = 10  // getRideLevel
-	RideTrans    = 1   // getRideTrans：宠物转生次数上限
 )
 
 func learnRide(e *entity) int {
@@ -40,8 +39,15 @@ func (w *World) rideSprite(e *entity) int {
 
 // mountSprite 是 FamilyRideFunction 的全部：先查证书 / 老虎 / 固定配对（data.Ride.Sprite），再查庄园骑宠（Pointpetlist）。
 // 庄园骑宠原版要家族占有庄园、守护精灵颜色对、不是申请中的人；这里改成不看家族，用那个庄园的骑乘书（左迪洛斯 / 巴朵兰恩骑乘书）学会就能骑。骑不了回 0。
+// H5 改：5 转以上的人物不用机暴的骑乘学习同意书（RIDE_PET0）也能骑帖拉所伊朵。
 func (w *World) mountSprite(e *entity, petSprite int) int {
-	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[0]); s != 0 {
+	licence := e.pets.Licence[0]
+	if e.char.Trans >= 5 {
+		if i := w.game.Ride.LicenceIndex(100374); i >= 0 {
+			licence |= 1 << i
+		}
+	}
+	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, licence); s != 0 {
 		return s
 	}
 	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && e.pets.Licence[0]&(1<<w.game.Ride.ManorLicence(i)) != 0 {
@@ -92,13 +98,7 @@ func (w *World) PetRide(charID, slot int) {
 			w.sysMsg(e, fmt.Sprintf("你最高只能骑宠等级比你大%d级的宠。", RideLevel), colorYellow)
 			return
 		}
-		if p.Trans > RideTrans {
-			return
-		}
-		if p.Trans > 0 { // FamilyRideFunction：转生过的宠物不能骑
-			w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
-			return
-		}
+		// H5 改：转生过的宠物也能骑（原版 FamilyRideFunction 拒绝，这里放开）
 		if w.mountSprite(e, p.Sprite) == 0 {
 			if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
 				w.sysMsg(e, "要先用这只庄园骑宠的骑乘书学会才能骑。", colorYellow)
@@ -131,9 +131,6 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 	if e.char.Level+RideLevel < p.Level {
 		need = append(need, fmt.Sprintf("宠物最多比你高 %d 级（你 %d 级）", RideLevel, e.char.Level))
 	}
-	if p.Trans > 0 {
-		need = append(need, "转生过的宠物不能骑")
-	}
 	if w.mountSprite(e, p.Sprite) == 0 {
 		if mi := w.game.Ride.ManorIndex(p.Sprite); mi >= 0 {
 			if e.pets.Licence[0]&(1<<w.game.Ride.ManorLicence(mi)) == 0 {
@@ -141,7 +138,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 			} else {
 				need = append(need, "你的人物形象骑不了这只")
 			}
-		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 {
+		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 && !(e.char.Trans >= 5 && p.Sprite == 100374) {
 			need = append(need, "先用这种宠物的骑乘书学会")
 		} else {
 			need = append(need, "你的人物形象骑不了这只（颜色不合）")

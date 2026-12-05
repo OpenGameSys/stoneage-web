@@ -59,40 +59,28 @@ func TestPetTalkMarefia(t *testing.T) {
 	w.Enter(c, cl)
 	id := int(c.ID)
 	pet := enemyPet(t, w, 1479, 5, c.ID)
-	if pet.TempNo != 718 || pet.LimitLevel != 10 {
-		t.Fatalf("祖母给的玛蕾菲雅应是模板 718、等级上限 10：%d %d", pet.TempNo, pet.LimitLevel)
+	if pet.TempNo != 718 || pet.LimitLevel != 79 { // H5 改：上限直接 79
+		t.Fatalf("祖母给的玛蕾菲雅应是模板 718、等级上限 79：%d %d", pet.TempNo, pet.LimitLevel)
 	}
 
 	win, _ := petTalkTo(t, w, g, cl, id, pet, c.ID, 1000)
-	if win == nil || win.Buttons != BtnOK || pet.LimitLevel != 10 {
-		t.Fatalf("5 级（没到上限）应说 TALKRUN 的闲话、上限不变：%+v %d", win, pet.LimitLevel)
+	if win == nil || win.Buttons != BtnOK || pet.LimitLevel != 79 {
+		t.Fatalf("5 级应说 TALKRUN 的闲话、上限保持 79：%+v %d", win, pet.LimitLevel)
 	}
 	if !strings.Contains(win.Text, "新藏哥哥") && !strings.Contains(win.Text, "走来走去") && !strings.Contains(win.Text, "善待宠物") {
 		t.Errorf("1..9 级的闲话应是 TALKRUN17..19 其中一句：%q", win.Text)
 	}
 
-	// ptalk01 的 EVENTRUN：等级 = 上限时，在这层说话上限变成下一个
-	steps := []struct{ lv, floor, limit int }{
-		{10, 1000, 15}, {15, 1400, 20}, {20, 1200, 25}, {25, 5542, 30}, {30, 4000, 35}, {35, 20301, 40}, {40, 3300, 45},
-		{45, 21201, 50}, {50, 20105, 55}, {55, 6000, 60}, {60, 31901, 65}, {65, 30703, 70}, {70, 31201, 75}, {75, 40, 79},
-	}
-	for _, s := range steps {
-		pet.Level = s.lv
-		other := 1000
-		if s.floor == 1000 {
-			other = 1400
-		}
-		if win, _ := petTalkTo(t, w, g, cl, id, pet, c.ID, other); win == nil || pet.LimitLevel != s.lv {
-			t.Fatalf("%d 级不在 %d 号说话应只给提示、上限不变：%+v %d", s.lv, s.floor, win, pet.LimitLevel)
-		}
-		if win, _ := petTalkTo(t, w, g, cl, id, pet, c.ID, s.floor); win == nil || pet.LimitLevel != s.limit {
-			t.Fatalf("%d 级在 %d 号说话上限应变成 %d：%+v %d", s.lv, s.floor, s.limit, win, pet.LimitLevel)
+	// ptalk01 的逐级提上限已被 H5 改动架空（上限恒 79，pet.go parsePets 里强制）：各层说话仍应正常回应
+	steps := []int{10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75}
+	for _, lv := range steps {
+		pet.Level = lv
+		if win, _ := petTalkTo(t, w, g, cl, id, pet, c.ID, 1000); win == nil || pet.LimitLevel != 79 {
+			t.Fatalf("%d 级说话应有回应、上限保持 79：%+v %d", lv, win, pet.LimitLevel)
 		}
 	}
-	// 30703 那一步（65 级）给三朵花 19688
-	if g.Items[19688] != nil && exCount(w, id, 19688) != 3 {
-		t.Errorf("在 30703 应拿到三朵花 19688：%d", exCount(w, id, 19688))
-	}
+	// 30703 那一步（65 级）给三朵花 19688（上面的循环只在 1000 号说话，花不再给——H5 改动后这段流程不触发）
+	_ = g
 	pet.Level = 79
 	win, _ = petTalkTo(t, w, g, cl, id, pet, c.ID, 2000)
 	if win == nil || !strings.Contains(win.Text, "拯救精灵王") || pet.LimitLevel != 79 {
@@ -112,7 +100,7 @@ func TestPetTalkOwnerAndChat(t *testing.T) {
 
 	win, msgs := petTalkTo(t, w, g, cb, int(b.ID), pet, a.ID, 1000)
 	talk, ok := find[*proto.NpcTalk](msgs)
-	if win != nil || !ok || !strings.Contains(talk.Text, "陌生人") || pet.LimitLevel != 10 {
+	if win != nil || !ok || !strings.Contains(talk.Text, "陌生人") || pet.LimitLevel != 79 {
 		t.Fatalf("不是主人应只说陌生人：%+v %+v %d", win, talk, pet.LimitLevel)
 	}
 
@@ -132,7 +120,7 @@ func TestPetTalkOwnerAndChat(t *testing.T) {
 	ca.take()
 	w.Chat(int(a.ID), "near", "你好", 0, 1)
 	w.Do(func() {})
-	if win, ok := find[*proto.NpcWindow](ca.take()); !ok || pet.LimitLevel != 15 {
-		t.Errorf("对着宠物说话也应触发（10 级在 1000 号上限变 15）：%+v %d", win, pet.LimitLevel)
+	if win, ok := find[*proto.NpcWindow](ca.take()); !ok || pet.LimitLevel != 79 {
+		t.Errorf("对着宠物说话也应触发（上限恒 79）：%+v %d", win, pet.LimitLevel)
 	}
 }

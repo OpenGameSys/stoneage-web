@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -78,6 +79,9 @@ func main() {
 			w := world.New(game, db, log.With("line", gname+n), int64(id))
 			w.GMs = gms
 			w.Rules = rules
+			if game.Ride != nil { // rules.freeRideColor 写在骑宠资料上（data.Ride.Sprite 的查表逻辑读这一格）
+				game.Ride.FreeColor = rules.FreeRideColor
+			}
 			w.Name = gname + n
 
 			if families == nil {
@@ -111,7 +115,15 @@ func main() {
 	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms})
 
 	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
-	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存
+	// 资源指纹（额外新功能）：客户端启动时先取 md5 清单，资源没变就不重新下载（IndexedDB 缓存），变了才取
+	assetHashes := newHashCache(cfg.Assets)
+	mux.Handle("/assets/hashes.json", assetHashes)
+	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存。
+	// 注意 index.bin.gz 例外：重打资源索引后里面会多出新动画，旧的缓存会查不到（角色变隐形），也要每次校验
+	mux.Handle("/assets/index.bin.gz", gzipped(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFile(w, r, filepath.Join(cfg.Assets, "index.bin.gz"))
+	})))
 	clientFiles := gzipped(http.FileServer(noListing{http.Dir(cfg.Client)}))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")

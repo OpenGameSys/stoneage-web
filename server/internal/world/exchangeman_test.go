@@ -314,3 +314,54 @@ func TestExchangeSweep(t *testing.T) {
 	}
 	t.Logf("%d 个 NPC，打开 %d 次窗口", len(npcs), windows)
 }
+
+// 远程接任务（QuestTake，额外新功能）：人在村子（不在 NPC 身边）也能从任务窗口接下条件成立的委托；
+// 走与面对 NPC 一样的窗口流程（RequestMsg → 是 → 结晶石、进行中）；已经进行中 / 不存在的编号不响应。
+func TestQuestTake(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "extra/event/hougyoku")
+	if g.Items[2764] == nil {
+		t.Skip("没有结晶石道具")
+	}
+	c, cl := besideNPC(t, w, db, "remotetaker", n)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) { e.char.Level = 60 })
+	w.Do(func() { // 传回村子：离 NPC 很远
+		w.placeOnFloor(w.players[id], data.Hometowns[0].Floor, data.Hometowns[0].X, data.Hometowns[0].Y, 1)
+	})
+	cl.take()
+
+	// 接下 45：即使离 NPC 很远也发"是否接受"的窗口
+	w.QuestTake(id, 45)
+	msgs := cl.take()
+	win, _ := find[*proto.NpcWindow](msgs)
+	if win == nil || win.Seq != seqExReqMain || win.Buttons != BtnNext || !strings.Contains(win.Text, "4个宝玉的行踪") {
+		t.Fatalf("远程接应显示 RequestMsg 第一页：%+v", win)
+	}
+	// 下一页 → 是 → 结晶石、进行中
+	win, _ = exReply(w, cl, id, n, win, BtnNext)
+	if win == nil || win.Buttons != BtnYesNo {
+		t.Fatalf("下一页应是 RequestMsg2 的是/否：%+v", win)
+	}
+	win, _ = exReply(w, cl, id, n, win, BtnYes)
+	if win == nil || !strings.Contains(win.Text, "结晶石") {
+		t.Fatalf("接下应显示 ThanksMsg：%+v", win)
+	}
+	var now bool
+	exChar(w, id, func(e *entity) { now = e.eventNow(45) })
+	if exCount(w, id, 2764) != 1 || !now {
+		t.Fatal("应拿到结晶石、45 进行中")
+	}
+
+	// 已经进行中：再接不响应
+	w.QuestTake(id, 45)
+	if msgs = cl.take(); len(msgs) != 0 {
+		t.Fatalf("进行中不应再发窗口：%+v", msgs)
+	}
+
+	// 不存在的编号：不响应
+	w.QuestTake(id, 999999)
+	if msgs = cl.take(); len(msgs) != 0 {
+		t.Fatalf("不存在的编号不应发窗口：%+v", msgs)
+	}
+}

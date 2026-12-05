@@ -48,7 +48,7 @@ func TestItemsBatch2(t *testing.T) {
 		if !e.stay {
 			t.Fatal("诱魔应原地遇敌")
 		}
-		w.tickPlayers()
+		w.stayEncountTick() // 原地遇敌是独立的 3 秒节拍（stayEncountTick），不在 tickPlayers 里
 		if e.fight == nil {
 			t.Error("时钟跳时应开打")
 		}

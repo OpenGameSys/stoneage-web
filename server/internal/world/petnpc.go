@@ -144,6 +144,9 @@ func (w *World) petFromEnemy(en *data.Enemy) *Pet {
 	lv := en.LvMin + w.rnd.IntN(en.LvMax-en.LvMin+1)
 	f := battle.NewEnemy(battle.EnemySpec{Enemy: en, Temp: w.game.Battle.Temps[en.TempNo], Level: lv}, battle.EnemySlot(0), w.game.Battle.Skills, w.rnd)
 	pet := petFromFighter(f, 0)
+	if en.Name != "" && en.Name != f.Name {
+		pet.Name = en.Name // 敌人行改过名（如"地年兽"用的葛雷基欧模板）：照原版用敌人行的名字
+	}
 	pet.GetLevel = 0
 	pet.HP = w.petMaxHP(pet)
 	if lv < len(w.game.Battle.LevelExp) {

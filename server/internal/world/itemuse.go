@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -126,7 +127,8 @@ func (w *World) ItemUse(charID, slot, target int) {
 			}
 		case "ITEM_MysteriousGift", "ITEM_Refresh", "ITEM_Luck", "ITEM_Gold", "ITEM_AddFame", "ITEM_useSkup", "ITEM_useNoenemy",
 			"ITEM_useEncounter", "ITEM_useDeathcounter", "ITEM_useMaxRedSocks", "ITEM_useMaxRedSocksNew", "ITEM_changePetOwner",
-			"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne":
+			"ITEM_useRenameItem", "ITEM_WaterWordStatus", "ITEM_randEnemyEquipOne", "ITEM_NewbieRideGift", "ITEM_usePetBox", "ITEM_useOtherEditBase", "ITEM_useFrogPetBox",
+			"ITEM_TransReset5": // 五转石头（itemuse2.go useTransReset5）
 			w.useItem2(e, slot, def, pet)
 		case "ITEM_useStatusChange", "ITEM_useStatusRecovery", "ITEM_useCaptureUp", "ITEM_useMRecovery",
 			"ITEM_useImprecate", "ITEM_useRessurect", "ITEM_useFieldChange", "ITEM_firecracker", "ITEM_ResAndDef", "ITEM_useMagic":
@@ -300,6 +302,25 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 // addExp 是提升学习经验的能力（CHAR_WORKITEM_ADDEXP / ADDEXPTIME），存在 characters.addexp。
 type addExp struct{ power, secs int }
 
+// JSON 存取用 "power,secs" 字符串（与 characters.addexp 栏位同格式）；空效果存 null。
+// 早期版本把空效果写成 {}（小写字段 marshal 成空对象），读回来要当作没有效果。
+func (a addExp) MarshalJSON() ([]byte, error) {
+	if a.secs <= 0 {
+		return []byte("null"), nil
+	}
+	return []byte(`"` + a.String() + `"`), nil
+}
+
+func (a *addExp) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		*a = addExp{} // null / {} / 其它不是字符串的：当作没有效果（旧存档可能是 {}）
+		return nil
+	}
+	*a = parseAddExp(s)
+	return nil
+}
+
 func parseAddExp(s string) addExp {
 	p, t, _ := strings.Cut(s, ",")
 	return addExp{data.Atoi(p), data.Atoi(t)}
@@ -329,6 +350,16 @@ func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	}
 	name := e.char.Name
 	if pet != nil {
+		// 宠物经验丹（H5 额外新功能）：效果存在宠物档案上，战斗结算时用宠物自己的加成
+		if power == pet.AddExp.power {
+			minutes += pet.AddExp.secs / 60
+		}
+		if minutes >= 172800 {
+			w.sysMsg(e, "经验丹累计时间及效果已达上限。", colorYellow)
+			return
+		}
+		pet.AddExp = addExp{power, minutes * 60}
+		w.petsChanged(e)
 		name = pet.displayName()
 	} else {
 		if power == e.addExp.power {
@@ -516,7 +547,7 @@ func (w *World) checkMetamo(e *entity) {
 	w.updateSprite(e)
 }
 
-// tickPlayers 每 5 秒（世界的时钟）：变身到期、原地遇敌；每 10 / 60 秒乌力化的时间；每分钟驱魔；每 300 秒智慧之果。
+// tickPlayers 每 5 秒（世界的时钟）：变身到期；每 10 / 60 秒乌力化的时间；每分钟驱魔；每 300 秒智慧之果。
 func (w *World) tickPlayers() {
 	w.ticks++
 	for _, e := range w.players {
@@ -525,6 +556,7 @@ func (w *World) tickPlayers() {
 		}
 		if w.ticks%2 == 0 {
 			w.tickPig(e, false)
+			w.tickDueItems(e) // 限时道具到期回收（不频繁，跟着同一拍查）
 		}
 		if w.ticks%12 == 0 {
 			w.tickPig(e, true)
@@ -538,8 +570,43 @@ func (w *World) tickPlayers() {
 		if w.ticks%60 == 0 {
 			w.tickAddExp(e)
 		}
-		// CHAR_BattleStayLoop：原地遇敌（原版每 2.5 秒，这里跟世界的时钟每 5 秒）
-		if e.stay && e.fight == nil && w.game.Battle != nil {
+	}
+}
+
+// tickDueItems 收回到期的限时道具（Item.Due，私服扩展）：装备位与道具栏都查，收回后提示。
+// 战斗中不收（e.fight != nil 时跳过）：装备的武器正在用，等打完下一拍再说。
+func (w *World) tickDueItems(e *entity) {
+	if e.fight != nil {
+		return
+	}
+	now := w.now().Unix()
+	changed := false
+	for i, it := range e.inv {
+		if it == nil || it.Due == 0 || now < it.Due {
+			continue
+		}
+		if def := w.game.Items[it.ID]; def != nil {
+			w.sysMsg(e, fmt.Sprintf("限时道具「%s」已到期，被系统收回。", def.Name), colorYellow)
+		} else {
+			w.sysMsg(e, "一件限时道具已到期，被系统收回。", colorYellow)
+		}
+		e.inv[i] = nil
+		changed = true
+	}
+	if changed {
+		w.itemsChanged(e)
+	}
+}
+
+// stayEncountTick 每 8 秒（stayEncountInterval）：CHAR_BattleStayLoop——开着原地遇敌（恶魔宝石 /
+// SetStayEncount）又站定不动的人触发一场战斗（原来跟世界的时钟每 5 秒，改成单独的节拍；
+// 节拍从战斗结束起算不够直观，就统一按 8 秒轮询，给结果窗口留时间）。
+func (w *World) stayEncountTick() {
+	if w.game.Battle == nil {
+		return
+	}
+	for _, e := range w.players {
+		if e.stay && e.fight == nil {
 			if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a != nil {
 				w.startBattle(e, a)
 			}

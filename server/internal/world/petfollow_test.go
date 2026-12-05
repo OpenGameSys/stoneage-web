@@ -112,7 +112,7 @@ func TestPetFollow(t *testing.T) {
 		}
 	})
 
-	// 跟着走的玛蕾菲雅照样能说话（10 级在 1000 号：上限 15）
+	// 跟着走的玛蕾菲雅照样能说话（H5 改：上限恒 79）
 	w.Do(func() {
 		p := w.players[id]
 		o.x, o.y = p.x+MOVE[p.dir][0], p.y+MOVE[p.dir][1]
@@ -120,7 +120,7 @@ func TestPetFollow(t *testing.T) {
 	cl.take()
 	w.Talk(id, o.id)
 	w.Do(func() {})
-	if win, ok := find[*proto.NpcWindow](cl.take()); !ok || pet.LimitLevel != 15 {
+	if win, ok := find[*proto.NpcWindow](cl.take()); !ok || pet.LimitLevel != 79 {
 		t.Errorf("跟着走的宠物也能说话：%+v %d", win, pet.LimitLevel)
 	}
 
