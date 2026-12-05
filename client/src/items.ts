@@ -23,7 +23,7 @@ const MIX = { MERGE: 1, COOK: 2, ALCHEMIST: 9, INSLAY: 10, FIX: 11 };
 const MIX_LABEL: Record<number, string> = { 1: "合成", 2: "料理", 9: "精炼", 10: "精工", 11: "修复" };
 // 技能编号（pet_skillinfo.h）→ 标记种类
 const MIX_SKILL: Record<number, number> = { 200: MIX.MERGE, 201: MIX.COOK, 202: MIX.ALCHEMIST, 572: MIX.INSLAY, 540: MIX.FIX, 664: MIX.FIX };
-const ITEM_FLAG = { MIX: 2, COOKING: 4, METAL: 8, JEWEL: 16, FIX: 32 };
+const ITEM_FLAG = { MIX: 2, COOKING: 4, METAL: 8, JEWEL: 16, FIX: 32, INSLAY_BASE: 64 };
 
 // 拼图（_ITEM_JIGSAW，menu.cpp SetJigsaw / CheckJigsaw，原版是状态窗口的第 4 页）：双击底板打开（没拼满的小底板或大底板），
 // 再双击拼图就送 lssproto_ID_send(拼图, 底板的格位)；没打开底板时说"请先开启大 / 小拼图底版"。
@@ -335,6 +335,7 @@ export class ItemWindow {
     let f = 0;
     if (!first) {
       if (it.flags & ITEM_FLAG.COOKING) f = this.hasSkill(201) ? MIX.COOK : 0;
+      else if (it.flags & ITEM_FLAG.INSLAY_BASE) f = this.hasSkill(572) ? MIX.INSLAY : 0; // 可镶装备做底子（私服扩展位 64）
       else if (it.flags & (ITEM_FLAG.METAL | ITEM_FLAG.JEWEL)) f = this.hasSkill(572) ? MIX.INSLAY : 0;
       else if (it.flags & ITEM_FLAG.FIX) f = this.hasSkill(540, 664) ? MIX.FIX : 0;
       else if (this.hasSkill(202) && it.flags & ITEM_FLAG.MIX && it.alch !== "杂") f = MIX.ALCHEMIST;

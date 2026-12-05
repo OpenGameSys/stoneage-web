@@ -204,7 +204,8 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 		on  bool
 		bit int
 	}{{def.CanPetMail, 1}, {def.CanMergeFrom, 2}, {def.Type == data.ItemDish, 4}, {def.Type == data.ItemMetal, 8},
-		{def.Type == data.ItemJewel, 16}, {def.Durability > 0 && itemDur(def, it) != def.Durability, 32}} {
+		{def.Type == data.ItemJewel, 16}, {def.Durability > 0 && itemDur(def, it) != def.Durability, 32},
+		{strings.Contains(def.TypeCode, "INSLAY"), 64}} { // 64：可镶宝石的装备（私服扩展，客户端据此标"精工"）
 		if f.on {
 			x.Flags |= f.bit
 		}
