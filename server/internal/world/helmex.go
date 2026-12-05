@@ -75,9 +75,29 @@ func (w *World) hxBagCount(p *entity, id int) int {
 	return n
 }
 
+// hxGemsOf 是装备上镶的宝石道具（按 Inlay 槽位顺序，每槽反查 TypeCode 对应的宝石；By/Bz 一码多档的
+// 宝石分不清原档位，按最低档还）。镶的时候装备 Mods 加了宝石的数值，取下（这里只读不还原）时原样还给玩家。
+func (w *World) hxGemsOf(it *Item) []*Item {
+	if it == nil || it.Inlay == "" {
+		return nil
+	}
+	var out []*Item
+	for _, c := range strings.Split(it.Inlay, "|") {
+		if c == "" || c == "NULL" {
+			continue
+		}
+		for _, def := range w.game.Items {
+			if def != nil && def.Type == data.ItemJewel && def.TypeCode == c {
+				out = append(out, w.newItem(def))
+				break
+			}
+		}
+	}
+	return out
+}
+
 // hxTakeID 收走道具号的 n 件，全收够回 true。
-func (w *World) hxTakeID(p *entity, id, n int) bool {
-	for i := data.EquipSlots; i < data.ItemSlots && n > 0; i++ {
+func (w *World) hxTakeID(p *entity, id, n int) bool {	for i := data.EquipSlots; i < data.ItemSlots && n > 0; i++ {
 		it := p.inv[i]
 		if it == nil || it.ID != id {
 			continue
@@ -164,24 +184,51 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 			w.sysMsg(p, fmt.Sprintf("身上的%s不够%d个。", m.Name, r.count), colorYellow)
 			return
 		}
-		// 先收材料再查空位：收走材料腾出的格 + 现在的空格 ≥ 1 才有地方放兜（收 2 给 1 净腾格，包全满也放得下）
+		// 先数空位再动包：收走材料腾出的格 + 现在的空格 ≥ 成品 1 件 + 被收装备上镶的宝石总数，
+		// 镶过宝石的材料会先把宝石一颗颗还到道具栏（每颗一格），放不下就一件不动
 		freed := 0
+		var gems []*Item // 被收装备上的宝石（按镶的顺序取下）
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			if it := p.inv[i]; it != nil && it.ID == r.wantID {
-				freed++
+			it := p.inv[i]
+			if it == nil || it.ID != r.wantID {
+				continue
 			}
+			freed++
+			gems = append(gems, w.hxGemsOf(it)...)
 		}
-		if w.freeBagSlots(p)+freed < 1 {
-			w.sysMsg(p, "道具栏满了，请清理后再来兑换。", colorYellow)
+		need := 1 + len(gems)
+		if w.freeBagSlots(p)+freed < need {
+			if len(gems) > 0 {
+				w.sysMsg(p, fmt.Sprintf("材料上镶着%d颗宝石要还给你，道具栏放不下，请清理后再来兑换。", len(gems)), colorYellow)
+			} else {
+				w.sysMsg(p, "道具栏满了，请清理后再来兑换。", colorYellow)
+			}
 			return
 		}
 		if !w.hxTakeID(p, r.wantID, r.count) {
 			return
 		}
+		// 镶过宝石的材料：宝石还回道具栏（hxTakeID 收走的装备里挑镶过的；上面 freed 是按件数腾格，这里逐格找）
+		for i := data.EquipSlots; i < data.ItemSlots && len(gems) > 0; i++ {
+			it := p.inv[i]
+			if it == nil || it.ID != r.wantID {
+				continue
+			}
+			for _, gem := range w.hxGemsOf(it) {
+				gdef := w.game.Items[gem.ID]
+				if gdef != nil {
+					w.addItem(p.inv, w.newItem(gdef))
+				}
+			}
+		}
 		if w.addItem(p.inv, w.newItem(g)) < 0 {
 			return
 		}
 		w.itemsChanged(p)
-		w.sysMsg(p, fmt.Sprintf("交出%d个%s，获得%s。", r.count, w.game.Items[r.wantID].Name, g.Name), colorYellow)
+		msg := fmt.Sprintf("交出%d个%s，获得%s。", r.count, w.game.Items[r.wantID].Name, g.Name)
+		if n := len(gems); n > 0 {
+			msg += fmt.Sprintf("材料上镶的%d颗宝石已还给你。", n)
+		}
+		w.sysMsg(p, msg, colorYellow)
 	}
 }
