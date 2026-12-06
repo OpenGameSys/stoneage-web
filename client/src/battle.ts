@@ -60,7 +60,7 @@ function slotPos(slot: number): [number, number] {
   return [x + dx * i, y + dy * i];
 }
 
-const HIT_EVENT = (e: number) => e >= 10000 && e < 10100;
+const HIT_EVENT = (e: number) => e >= 10000 && e < 10200; // 10000-10199 都是命中帧记号（101xx 是第二套，damageSe 会减 100）
 
 /**
  * play_damage（oft.cpp 1097）：挨打的声音按攻击动画的命中帧记号（武器种类）：10000 空手 250、10001 爪 254、10002 斧 / 10003 棍 251、
@@ -115,6 +115,17 @@ class Fighter {
   reversed = false;      // 属性反转中（BR，头上 SPR_zokusei）
   private action = ANIM.STAND; private loop = true; private actAt = 0;
   private onHit: (() => void) | null = null; private hitDone = false;
+  // 多段攻击：第一段走 onHit 结算，后面每段只做演出（挨打音效 + 火花），不重复扣血
+  private onExtraHit: ((marker: number, isLast: boolean) => void) | null = null;
+  private hitAt = new Set<number>();
+  /** 当前动作是多段攻击（命中帧不止一个）：击退与倒地留到最后一段 */
+  multiHit = false;
+  /** 多段攻击的进度（0..1）：第几段命中，applyHit 按它把血条分摊着掉 */
+  hitProgress = 0;
+  /** 被多段攻击打之前的目标 HP（分摊血条用，最后一段清掉） */
+  hitHpStart = 0;
+  /** 多段攻击的总段数（伤害数字按它分摊，最后一段补余数） */
+  hitTotal = 1;
   private lastFrame = -1;
   private lastAct: AnimAction | null = null; // lastFrame 是哪个动作的
   hitMarker = 10000; // 这次攻击动画的命中帧记号（ATR_HIT，挨打的声音按它选）
@@ -143,7 +154,11 @@ class Fighter {
 
   play(action: number, now: number, loop = false, onHit: (() => void) | null = null) {
     this.action = action; this.loop = loop; this.actAt = now; this.onHit = onHit; this.hitDone = false; this.lastFrame = -1;
+    this.hitAt.clear(); this.onExtraHit = null; // 每次起新动作都重置多段命中的记账
   }
+
+  /** 多段攻击的后续命中帧：只播挨打音效与火花，不动伤害（第一段仍由 play 的 onHit 结算） */
+  setExtraHit(fn: ((marker: number, isLast: boolean) => void) | null) { this.onExtraHit = fn; }
 
   frame(assets: Assets, now: number): [number, number, number] | null {
     if (this.pauseAt) {
@@ -169,8 +184,23 @@ class Fighter {
       if (this.loop) i %= act.frames.length;
       else if (this.dead || this.action === ANIM.DEAD) i = act.frames.length - 1;
       else { this.play(ANIM.STAND, now, true); act = findAction(def, this.dir, ANIM.STAND)!; i = 0; }
-    } else if (this.onHit && !this.hitDone) {
-      for (let k = 0; k <= i; k++) if (HIT_EVENT(act.frames[k][3])) { this.hitMarker = act.frames[k][3]; this.hitDone = true; this.onHit(); break; }
+    } else if (this.onHit) {
+      // 多段攻击（帖拉所伊朵这类）：攻击动画里有好几个命中帧，第一段结算伤害，其余每段只放挨打音效与火花；
+      // 击退与倒地留到最后一段（multiHit 由命中帧个数决定），否则第一下就把人打飞、后面全是空动作
+      const hitIdx: number[] = [];
+      for (let k = 0; k < act.frames.length; k++) if (HIT_EVENT(act.frames[k][3])) hitIdx.push(k);
+      this.multiHit = hitIdx.length > 1;
+      const lastHit = hitIdx.length ? hitIdx[hitIdx.length - 1] : -1;
+      for (let k = 0; k <= i; k++) {
+        const ev = act.frames[k][3];
+        if (!HIT_EVENT(ev) || this.hitAt.has(k)) continue;
+        this.hitAt.add(k);
+        this.hitMarker = ev;
+        this.hitTotal = hitIdx.length || 1;
+        this.hitProgress = hitIdx.length ? (hitIdx.indexOf(k) + 1) / hitIdx.length : 1;
+        if (!this.hitDone) { this.hitDone = true; this.onHit(); }
+        else if (this.onExtraHit) this.onExtraHit(ev, k === lastHit);
+      }
     }
     // 帧事件 1..9999 是音效（pattern.cpp），这一帧刚变成当前帧时放；画面帧率比动画慢时会跳过几帧，跳过的帧上的音效也补放
     // （刚开始播或同一个动作里往前走才补；循环回头只放当前这帧）
@@ -460,7 +490,10 @@ export class BattleScreen {
         // BD|…|d1 3..6："攻 上升N％" 绿字在目标 y-64（oft.cpp 5527-5600 damage_num 37-40）
         const t = this.fighters.get(e.target) ?? a;
         const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";
-        steps.push(this.waitStep(350, (now) => { this.popup(t, now, { text: `${name} ${e.statVal > 0 ? "上升" : "下降"}${Math.abs(e.statVal)}％`, color: FONT.GREEN, dy: 16 }); }));
+        // 数值没下发（旧服务端或字段被 omitempty 吞掉）时不弹提示，免得出现「下降NaN%」
+        if (Number.isFinite(e.statVal)) {
+          steps.push(this.waitStep(350, (now) => { this.popup(t, now, { text: `${name} ${e.statVal > 0 ? "上升" : "下降"}${Math.abs(e.statVal)}％`, color: FONT.GREEN, dy: 16 }); }));
+        }
         break;
       }
       case "escape":
@@ -828,6 +861,17 @@ export class BattleScreen {
           at = now;
           a.dir = dirToward(t.x - a.x, t.y - a.y);
           a.play(ANIM.ATTACK, now, false, () => strike(this.vnow)); // 命中帧的时刻（不是这一步开始的时刻），否则挨打的动作一开始就已经播完
+          a.setExtraHit((mk, isLast) => {
+            const tg = g ?? t;
+            sfx(damageSe(mk), tg.x);
+            this.hitMark(tg, this.vnow, false, e.result === "critical"); // 会心的星星每段都要有
+            if (isLast) { // 最后一段才击退、击飞、倒地
+              // 补一次抖动：慢动作（slowUntil）靠 shakeUntil 算长度，不补的话多段攻击打死人没有慢放
+              tg.shakeUntil = this.vnow + (e.result === "critical" ? 32 : 8) * FRAME;
+              if (!e.fly && !e.guarded) this.knockback(tg, a, this.vnow, e.result === "critical", !!e.dead);
+              this.hitFinish(e, tg, a, this.vnow);
+            }
+          });
         }
         if (!hit && now - at > 2500) strike(now); // 动画数据没到时也不能卡住
         if (!hit) return false;
@@ -1025,15 +1069,28 @@ export class BattleScreen {
         const crit = e.result === "critical";
         sfx(hitSe, t.x);
         this.hitMark(t, now, e.guarded, crit);
-        this.popup(t, now, { text: String(e.damage), color: crit ? FONT.YELLOW : FONT.RED });
+        // 多段攻击时伤害数字也按段弹：每段弹总额的 1/N，最后一段补余数（总和不变）
+        const n = a.multiHit ? Math.max(1, a.hitTotal) : 1;
+        const shown = n > 1
+          ? (a.hitProgress >= 1 ? e.damage - Math.round(e.damage / n) * (n - 1) : Math.round(e.damage / n))
+          : e.damage;
+        this.popup(t, now, { text: String(shown), color: crit ? FONT.YELLOW : FONT.RED });
         if (e.mpDamage > 0) this.popup(t, now, { text: String(e.mpDamage), color: FONT.YELLOW, dy: 14 });
         t.play(e.guarded ? ANIM.GUARD : ANIM.DAMAGE, now);
         // hit stop：原地抖 8 帧（会心 32），然后被击退 52.5 像素（会心 81）、停 16 帧再走回原位（oft.cpp case 10..14）
         t.shakeUntil = now + (crit ? 32 : 8) * FRAME;
-        if (!e.fly && !e.guarded) this.knockback(t, a, now, crit, !!e.dead);
+        // 多段攻击：击退与倒地留到最后一段（multiHit 时不在这里飞）
+        if (!a.multiHit && !e.fly && !e.guarded) this.knockback(t, a, now, crit, !!e.dead);
       }
     }
-    t.hp = e.hp; t.status = e.status;
+    if (a.multiHit && a.hitProgress > 0 && a.hitProgress < 1) {
+      // 多段攻击：血条按段数分摊着掉（最后一段直接用 e.hp），不然第一下就空血
+      if (!t.hitHpStart) t.hitHpStart = t.hp;
+      t.hp = Math.round(t.hitHpStart + (e.hp - t.hitHpStart) * a.hitProgress);
+    } else {
+      if (a.multiHit) { t.hitHpStart = 0; }
+      t.hp = e.hp; t.status = e.status;
+    }
     if (t.f.rideMaxHp > 0 && t.rideHp > 0) {
       // BATTLE_DamageSub：骑宠分到的伤害（BH 的 p），骑宠 HP 到 0 就落马，换回人的形象
       if (e.petDamage > 0) this.popup(t, now, { text: String(e.petDamage), color: FONT.RED, dy: 25 });
@@ -1046,6 +1103,12 @@ export class BattleScreen {
     }
     if (e.actorHp > a.hp) this.popup(a, now, { text: String(e.actorHp - a.hp), color: FONT.GREEN });
     a.hp = e.actorHp;
+    // 击飞与倒地：多段攻击留到最后一段（否则第一下就把人打飞、后面全是空动作）
+    if (!a.multiHit) this.hitFinish(e, t, a, now);
+  }
+
+  /** 一击的收尾：击飞（flyMode）或倒地。多段攻击由最后一段调，前面的段只做受伤演出 */
+  private hitFinish(e: BattleEvent, t: Fighter, a: Fighter, now: number) {
     if (e.fly) {
       t.motion = null;
       // 击飞（oft.cpp case 55：ATT_AKO1 / AKO2）：朝攻击者的反方向以每帧 63 像素飞出画面（SE 11），飞出去就离场；服务端已把他请出战斗
