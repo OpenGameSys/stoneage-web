@@ -373,14 +373,24 @@ func EnemyExp(e *Enemy, t *EnemyTemp, level int) int {
 	if e.Exp != -1 {
 		return e.Exp
 	}
-	if level < 1 || level > len(enemyBaseExp) {
+	if level < 1 {
 		return 0
+	}
+	// enemyBaseExp 只到 100 级（gmsv 的 enemybaseexptbl 就这么长）；H5 的怪有 100 级以上的
+	// （波拉岛 140 雷龙、凯菈 125 蒙哥拉斯等），超表的部分按表尾的每级增量外推——
+	// 不外推的话这些怪一点经验都不给，100 级以上就没法练了
+	base := 0
+	if level <= len(enemyBaseExp) {
+		base = enemyBaseExp[level-1]
+	} else {
+		d := enemyBaseExp[len(enemyBaseExp)-1] - enemyBaseExp[len(enemyBaseExp)-2]
+		base = enemyBaseExp[len(enemyBaseExp)-1] + (level-len(enemyBaseExp))*d
 	}
 	rank := []float64{2.5, 2.0, 1.5, 1.0, 0.5, 0.0}[EnemyRank(t)]
 	pos := func(v int) int { return max(0, v) }
 	alpha := float64(pos(t.Critical)+pos(t.Counter)+pos(t.Get)+pos(t.Status[0])+pos(t.Status[1])+
 		pos(t.Status[2])+pos(t.Status[3])+pos(t.Status[4])+pos(t.Status[5]))/100.0 + float64(pos(t.Rare))
-	ret := int(float64(enemyBaseExp[level-1]) + (rank+alpha)*float64(level))
+	ret := int(float64(base) + (rank+alpha)*float64(level))
 	return max(1, ret)
 }
 

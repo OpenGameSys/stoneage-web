@@ -169,6 +169,11 @@ func (b *Battle) skillAttack(f *Fighter, c Command, ev *[]Event) {
 			}
 		case data.ItemBreakThrow:
 			o.status, o.turns = StParalysis, 0 // 碎石器打中附加麻痹 1 回合（BATTLE_CommandExec：gBattleStausChange = BATTLE_ST_PARALYSIS）
+		case data.ItemBow:
+			// 乱射（额外新功能）：弓的普通攻击一次射出武器攻击次数那么多支（等级越高的弓支数越多），
+			// 第一支打选中的目标、第二支起随机飞向对方还站着的人（PETSKILL_AttackCrazed 的 randomNext）；
+			// 每支 ×0.7 保留一点平衡（原版弓是点杀全额、回力镖是群攻 ×0.3，乱射介于两者之间）。
+			o.randomNext, o.dmgMod = true, 0.7
 		case data.ItemBoomerang:
 			b.boomerang(f, c.Target, ev)
 			return

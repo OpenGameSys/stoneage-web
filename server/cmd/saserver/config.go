@@ -37,7 +37,7 @@ type Config struct {
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
 type RulesConfig struct {
 	ExpRate       float64 `yaml:"expRate"`        // 战斗经验倍率
-	ShareExp      bool    `yaml:"shareExp"`       // 人物、出战宠物、骑宠都拿一样多的经验（false：原版的谁打倒谁拿）
+	ShareExp      bool    `yaml:"shareExp"`       // 我方整队打倒的敌人都算自己的，各自按自己的等级折算拿一份（false：原版的谁打倒谁拿）
 	DropRate      float64 `yaml:"dropRate"`       // 战利品机率倍率
 	EncounterRate float64 `yaml:"encounterRate"`  // 遇敌机率倍率（0 不会遇敌）
 	TurnTime      int     `yaml:"turnTime"`       // 每回合选指令的秒数
@@ -55,17 +55,22 @@ type RulesConfig struct {
 	AllServFame   int     `yaml:"allServFame"`    // 星球频道每句扣的声望
 	BusStep       int     `yaml:"busStep"`        // 长毛象巴士 / 加美航空每走一步的毫秒数（越小越快，100..2000）
 	VendorTax     int     `yaml:"vendorTax"`      // 摆摊卖出时抽的税（百分比，0..100；原版 0）
-	WalkSpeed     float64 `yaml:"walkSpeed"`      // 走路速度倍数（0.25..4，1 是原版）
+	WalkSpeed     float64 `yaml:"walkSpeed"`      // 走路速度倍数（0.25..16，1 是原版）
 	BattleSpeed   float64 `yaml:"battleSpeed"`    // 战斗演出的速度倍数（0.25..4，1 是原版）
 	PetDeathLoss  float64 `yaml:"petDeathLoss"`   // 宠物倒下扣掉几级的成长（0..10；0 不扣，照原版）
 	EnemyGuard    float64 `yaml:"enemyGuardRate"` // 敌人选防御的机会倍率（0..1；1 原版，0 不防御）
+	FlyMode       bool    `yaml:"flyMode"`        // GM 爽感模式：玩家与宠物的攻击对野怪必定一下击飞（额外新功能；只在野外遇怪生效）
+	FreeRideColor bool    `yaml:"freeRideColor"`  // GM 自由骑乘：四色老虎与雷龙不限人物发色（额外新功能；/freeride 可运行时切换）
+	MissileSpeed  float64 `yaml:"missileSpeed"`   // 战斗里飞行物（弓箭等）的速度倍数（0.25..4，1 是原版每帧 32 像素）
+	FlySpeed      float64 `yaml:"flySpeed"`       // 被击飞飞出画面的速度倍数（0.25..4，1 是原版每帧 63 像素）
+	BowDuckBonus  float64 `yaml:"bowDuckBonus"`   // 攻方用弓时守方闪避率的加成（20 是原版，0 = 用弓不会更容易被闪开）
 }
 
 func rulesConfig(r world.Rules) RulesConfig {
 	return RulesConfig{ExpRate: r.ExpRate, ShareExp: r.ShareExp, DropRate: r.DropRate, EncounterRate: r.EncounterRate,
 		TurnTime: int(r.TurnTime / time.Second), LevelUpPoints: r.LevelUpPoints, GroundItem: int(r.GroundItem / time.Second),
 		GroundPet: int(r.GroundPet / time.Second), GroundGold: int(r.GroundGold / time.Second), FamilyFee: r.FamilyFee,
-		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate}
+		NoEscape: r.NoEscapeFloors, WorldTrans: r.WorldTrans, WorldLevel: r.WorldLevel, WorldFame: r.WorldFame, AllServTrans: r.AllServTrans, AllServLevel: r.AllServLevel, AllServFame: r.AllServFame, BusStep: int(r.BusStep / time.Millisecond), VendorTax: r.VendorTax, WalkSpeed: r.WalkSpeed, BattleSpeed: r.BattleSpeed, PetDeathLoss: r.PetDeathLoss, EnemyGuard: r.EnemyGuardRate, FlyMode: r.FlyMode, FreeRideColor: r.FreeRideColor, MissileSpeed: r.MissileSpeed, FlySpeed: r.FlySpeed, BowDuckBonus: r.BowDuckBonus}
 }
 
 // world 检查数值的范围，换成 world.Rules。
@@ -80,14 +85,20 @@ func (c RulesConfig) world() (world.Rules, error) {
 		return world.Rules{}, errors.New("rules.busStep 要在 100..2000 毫秒")
 	case c.VendorTax < 0 || c.VendorTax > 100:
 		return world.Rules{}, errors.New("rules.vendorTax 要在 0..100")
-	case c.WalkSpeed < 0.25 || c.WalkSpeed > 4:
-		return world.Rules{}, errors.New("rules.walkSpeed 要在 0.25..4")
+	case c.WalkSpeed < 0.25 || c.WalkSpeed > 16:
+		return world.Rules{}, errors.New("rules.walkSpeed 要在 0.25..16")
 	case c.BattleSpeed < 0.25 || c.BattleSpeed > 16:
 		return world.Rules{}, errors.New("rules.battleSpeed 要在 0.25..16")
+	case c.MissileSpeed < 0.25 || c.MissileSpeed > 4:
+		return world.Rules{}, errors.New("rules.missileSpeed 要在 0.25..4")
+	case c.FlySpeed < 0.25 || c.FlySpeed > 4:
+		return world.Rules{}, errors.New("rules.flySpeed 要在 0.25..4")
 	case c.EnemyGuard < 0 || c.EnemyGuard > 1:
 		return world.Rules{}, errors.New("rules.enemyGuardRate 要在 0..1")
 	case c.PetDeathLoss < 0 || c.PetDeathLoss > 10:
 		return world.Rules{}, errors.New("rules.petDeathLoss 要在 0..10")
+	case c.BowDuckBonus < 0 || c.BowDuckBonus > 100:
+		return world.Rules{}, errors.New("rules.bowDuckBonus 要在 0..100")
 	case c.LevelUpPoints < 0 || c.FamilyFee < 0:
 		return world.Rules{}, errors.New("rules.levelUpPoints、familyFee 不能是负数")
 	case c.GroundItem < 1 || c.GroundPet < 1 || c.GroundGold < 1:
@@ -98,7 +109,7 @@ func (c RulesConfig) world() (world.Rules, error) {
 	return world.Rules{ExpRate: c.ExpRate, ShareExp: c.ShareExp, DropRate: c.DropRate, EncounterRate: c.EncounterRate,
 		TurnTime: sec(c.TurnTime), LevelUpPoints: c.LevelUpPoints, GroundItem: sec(c.GroundItem), GroundPet: sec(c.GroundPet),
 		GroundGold: sec(c.GroundGold), FamilyFee: c.FamilyFee,
-		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard}, nil
+		NoEscapeFloors: c.NoEscape, WorldTrans: c.WorldTrans, WorldLevel: c.WorldLevel, WorldFame: c.WorldFame, AllServTrans: c.AllServTrans, AllServLevel: c.AllServLevel, AllServFame: c.AllServFame, BusStep: time.Duration(c.BusStep) * time.Millisecond, VendorTax: c.VendorTax, WalkSpeed: c.WalkSpeed, BattleSpeed: c.BattleSpeed, PetDeathLoss: c.PetDeathLoss, EnemyGuardRate: c.EnemyGuard, FlyMode: c.FlyMode, FreeRideColor: c.FreeRideColor, MissileSpeed: c.MissileSpeed, FlySpeed: c.FlySpeed, BowDuckBonus: c.BowDuckBonus}, nil
 
 }
 

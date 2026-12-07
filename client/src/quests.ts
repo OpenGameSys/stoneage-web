@@ -13,6 +13,10 @@ export interface QuestHost {
   chat(text: string, color: string): void;
   se(no: number): void;     // 界面音效
   refresh(): void;          // 向服务端要一次（QuestReq）
+  take(id: number): void;   // 远程接任务（QuestTake，可接任务行点击时）
+  autoOn(): boolean;        // 自动任务开着吗（HUD 上显示状态）
+  autoQuestId(): number;    // 自动任务正在跑的任务（-1 没有）
+  autoToggle(q?: QuestEntry): void; // 开 / 关自动任务（追踪条与可接任务的"自动"钮）
 }
 
 const W = 8, H = 8;         // 窗口 512×384
@@ -80,17 +84,42 @@ export class QuestWindow {
   /** 追踪中、还没完成的任务 */
   tracking(): QuestEntry[] { return this.quests.filter((q) => this.tracked.has(q.id) && !isDone(q)); }
 
-  /** 地图画面右上角（楼层名下面）：追踪中的任务与提示 */
+  /** 地图画面右上角（楼层名下面）：追踪中的任务。半透明底框，每个任务整行可点＝自动做这个任务 */
   hud(ui: Ui, top = 88) {
-    let y = top;
-    for (const q of this.tracking().slice(0, HUD_MAX)) {
-      const t = `◆ ${q.name}`;
-      ui.text(792 - measure(t), y, t, FONT.YELLOW); y += 17;
-      if (q.hint) { // 提示只列第一个 NPC（全部在任务窗口里）
-        const [first, ...rest] = q.hint.split("、"), h = `→ ${first}${rest.length ? " …" : ""}`;
-        ui.text(792 - measure(h), y, h, FONT.AQUA); y += 17;
+    const list = this.tracking().slice(0, HUD_MAX);
+    if (list.length === 0) return;
+    const running = this.host.autoOn();
+    // 先量出框要多大：每个任务占两行（任务名 + 提示），任务名右边挂"继续"标记
+    let w = 0;
+    for (const q of list) {
+      w = Math.max(w, measure(`◆ ${q.name}`) + measure("[继续]") + 44);
+      if (q.hint) {
+        const [first] = q.hint.split("、");
+        w = Math.max(w, measure(`→ ${first}`) + 40);
       }
     }
+    let h = 16;
+    for (const q of list) h += q.hint ? 36 : 28;
+    const x2 = 792, x1 = x2 - w - 12, y1 = top - 6, y2 = y1 + h;
+    ui.hitBox(x1, y1, x2, y2, "quest-hud", false); // 整个框挡住下面的地图点击（点框内不会变成走路）
+    ui.box(x1, y1, x2, y2, "rgba(0,0,0,0.55)", true);
+    ui.box(x1, y1, x1 + 2, y2, "rgba(255,214,90,0.6)", true); // 左边一条金线
+    let y = top + 2;
+    list.forEach((q, i) => {
+      const run = running && this.host.autoQuestId() === q.id;
+      const rh = q.hint ? 34 : 26;
+      // 整行是按钮：点了开始自动做这个任务（正在跑的再点一下停止）。hitBox 只登记悬停热区（挡住地图点击），点击要用 clicked 判
+      ui.hitBox(x1 + 4, y, x2 - 4, y + rh, `quest-row${i}`, false);
+      if (ui.clicked(`quest-row${i}`)) this.host.autoToggle(q);
+      if (ui.hovered(`quest-row${i}`)) ui.bottomLine = run ? `${q.name}：正在继续做这个任务，再点一下停止。` : `${q.name}：点击后人物自动接着这个任务的进度做下去。`;
+      const bx = x2 - measure("[继续]") - 8;
+      ui.text(bx, y, "[继续]", run ? FONT.GREEN : FONT.AQUA);
+      ui.text(bx - measure(`◆ ${q.name}`) - 12, y, `◆ ${q.name}`, run ? FONT.GREEN : FONT.YELLOW); y += 17;
+      if (q.hint) { // 提示只列第一个 NPC（全部在任务窗口里）
+        const [first, ...rest] = q.hint.split("、"), hh = `→ ${first}${rest.length ? " …" : ""}`;
+        ui.text(x2 - measure(hh) - 8, y, hh, FONT.AQUA); y += 19;
+      } else y += 9;
+    });
   }
 
   frame(rects: [number, number, number, number][], esc: boolean) {
@@ -110,7 +139,8 @@ export class QuestWindow {
     const sub = `共 ${list.length} 项　第 ${this.page + 1} / ${pages} 页`;
     ui.text(x + W * 64 - 28 - measure(sub), y + 16, sub, FONT.GRAY);
     ui.text(x + 28, y + 44, "追踪", FONT.AQUA); ui.text(x + 84, y + 44, "编号", FONT.AQUA);
-    ui.text(x + 136, y + 44, "任务", FONT.AQUA); ui.text(x + W * 64 - 28 - measure("状态"), y + 44, "状态", FONT.AQUA);
+    ui.text(x + 136, y + 44, "任务", FONT.AQUA); ui.text(x + W * 64 - 28 - measure("状态") - 56, y + 44, "状态", FONT.AQUA);
+    ui.text(x + W * 64 - 28 - measure("自动"), y + 44, "自动", FONT.AQUA);
     ui.box(x + 24, y + 62, x + W * 64 - 24, y + 63, "rgba(255,255,255,0.25)", true);
     if (list.length === 0) ui.text(x + 28, y + 72, avail ? "现在没有可以接的任务。" : "目前没有任务记录。", FONT.GRAY);
     list.slice(this.page * PAGE, this.page * PAGE + PAGE).forEach((q, i) => {
@@ -119,8 +149,13 @@ export class QuestWindow {
       if (ui.hitBox(x + 24, ry - 3, x + W * 64 - 24, ry + ROW - 5, rowId, false)) {
         ui.box(x + 24, ry - 3, x + W * 64 - 24, ry + ROW - 5, "rgba(255,255,255,0.08)", true);
         const who = (q.hint ?? "").split("　还差：")[0];
-        ui.bottomLine = who ? `${q.name}：找 ${who}` : done ? `${q.name}：已经完成了。` : `${q.name}：还没有相关的提示。`;
+        ui.bottomLine = avail && !unmet && !done ? `${q.name}：点击接下这个委托。` :
+          who ? `${q.name}：找 ${who}` : done ? `${q.name}：已经完成了。` : `${q.name}：还没有相关的提示。`;
         hover = q;
+        if (avail && !unmet && !done && ui.clicked(rowId)) { // 可接的任务行点击直接接（QuestTake）
+          this.host.take(q.id);
+          this.open = false;
+        }
       }
       if (done || avail) ui.text(x + 32, ry, "　—", FONT.GRAY);
       else if (ui.text(x + 32, ry, on ? "[√]" : "[　]", on ? FONT.GREEN : FONT.WHITE, `quest-t${i}`)) {
@@ -129,7 +164,15 @@ export class QuestWindow {
       }
       ui.text(x + 84, ry, String(q.id), FONT.WHITE);
       ui.text(x + 136, ry, q.name, done || unmet ? FONT.GRAY : on ? FONT.YELLOW : FONT.WHITE);
-      ui.text(x + W * 64 - 28 - measure(q.state), ry, q.state, done ? FONT.GREEN : unmet ? FONT.GRAY : FONT.YELLOW);
+      ui.text(x + W * 64 - 28 - measure(q.state) - 56, ry, q.state, done ? FONT.GREEN : unmet ? FONT.GRAY : FONT.YELLOW);
+      // "自动"钮：可接的（先接下再自动做）与进行中的都能点；已完成 / 未满足的没有
+      if (!done && !(avail && unmet)) {
+        const label = avail ? "[自动接]" : "[自动]";
+        if (ui.text(x + W * 64 - 28 - measure(label), ry, label, this.host.autoOn() && this.host.autoQuestId() === q.id ? FONT.GREEN : FONT.AQUA, `quest-auto${i}`)) {
+          this.open = false;
+          this.host.autoToggle(q);
+        }
+      } else ui.text(x + W * 64 - 28 - measure("—"), ry, "—", FONT.GRAY);
     });
     const by = y + H * 48 - 60;
     if (this.page > 0 && ui.text(x + 28, by, "《 上一页", FONT.AQUA, "quest-prev")) this.page--;

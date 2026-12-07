@@ -9,9 +9,10 @@
   html, body { height: 100%; }
   body { margin: 0; background: #000; color: #e8e8ea; font: 14px system-ui, sans-serif; overflow: hidden;
     display: flex; align-items: center; justify-content: center; }
-  .stage { position: relative; width: min(100vw, calc(100vh * 4 / 3)); width: min(100vw, calc(100dvh * 4 / 3)); }
-  /* 两张画布的像素数由脚本跟着显示大小设定（ui.ts fitView / fitOverlay），一般不会再被浏览器缩放 */
-  .stage canvas { display: block; width: 100%; aspect-ratio: 4 / 3; }
+  .stage { position: relative; width: 100vw; width: 100dvw; height: 100vh; height: 100dvh; }
+  /* 画布铺满整个窗口；画面比例不是 4:3 时（手机全屏横屏），renderer present 把 4:3 的画面居中、
+     黑边用场景边缘延伸填充（不拉伸变形）。两张画布的像素数由脚本跟着显示大小设定（ui.ts fitView / fitOverlay） */
+  .stage canvas { display: block; width: 100%; height: 100%; }
   #overlay { position: absolute; inset: 0; pointer-events: none; }
   /* ?debug 的数据：独立一层盖在画面上面，自带深色底，不会被游戏的字和图盖住 */
   #hud { position: fixed; left: 4px; bottom: 2px; z-index: 10; color: #d0d2da; font-size: 12px; line-height: 16px; white-space: pre;
@@ -25,6 +26,6 @@
   <canvas id="overlay" width="800" height="600"></canvas>
 </div>
 <div id="hud"></div>
-<script type="module" src="dist/main.js?v=mw9fn735"></script>
+<script type="module" src="dist/main.js?v=mxakbvee"></script>
 </body>
 </html>

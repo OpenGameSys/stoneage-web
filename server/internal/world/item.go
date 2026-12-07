@@ -31,6 +31,8 @@ type Item struct {
 	Inlay string  `json:"inlay,omitempty"`
 	Memo  string  `json:"memo,omitempty"`
 	Magic *[2]int `json:"magic,omitempty"`
+	// Due 是限时道具的到期时间（unix 秒，私服扩展：产生时按道具定义的 ExpDays 算；0 是永久），过了就收回
+	Due int64 `json:"due,omitempty"`
 }
 
 func (it *Item) count() int { return max(1, it.Pile) }
@@ -64,6 +66,9 @@ func (w *World) newItem(def *data.ItemDef) *Item {
 		if r[1] > r[0] {
 			it.Mods[i] += w.rnd.IntN(r[1] - r[0] + 1)
 		}
+	}
+	if def.ExpDays > 0 { // 限时道具：从获得这一刻算到期时间
+		it.Due = w.now().Unix() + int64(def.ExpDays)*86400
 	}
 	return it
 }
@@ -165,10 +170,16 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		msg.Items = append(msg.Items, invItem(i, it, def))
-		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
-		if m, mp := w.equipMagic(e, i); m != nil {
-			x := &msg.Items[len(msg.Items)-1]
-			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
+		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）；第二套是私服扩展（itemset6 栏 62/63）
+		m1, m2, mp1 := w.equipMagics(e, i)
+		x := &msg.Items[len(msg.Items)-1]
+		if m1 != nil {
+			mp := w.magicMP(e, m1, mp1)
+			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m1.Name, m1.Comment, mp, m1.Field, m1.Target, m1.Dead, m1.Func, m1.Option
+		}
+		if m2 != nil {
+			mp := w.magicMP(e, m2, def.MagicMP2)
+			x.Magic2, x.Magic2Memo, x.Magic2Mp, x.Magic2Field, x.Magic2Target, x.Magic2Dead, x.Magic2Func, x.Magic2Option = m2.Name, m2.Comment, mp, m2.Field, m2.Target, m2.Dead, m2.Func, m2.Option
 		}
 	}
 	e.client.Send(msg)
@@ -193,7 +204,8 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 		on  bool
 		bit int
 	}{{def.CanPetMail, 1}, {def.CanMergeFrom, 2}, {def.Type == data.ItemDish, 4}, {def.Type == data.ItemMetal, 8},
-		{def.Type == data.ItemJewel, 16}, {def.Durability > 0 && itemDur(def, it) != def.Durability, 32}} {
+		{def.Type == data.ItemJewel, 16}, {def.Durability > 0 && itemDur(def, it) != def.Durability, 32},
+		{strings.Contains(def.TypeCode, "INSLAY"), 64}} { // 64：可镶宝石的装备（私服扩展，客户端据此标"精工"）
 		if f.on {
 			x.Flags |= f.bit
 		}
@@ -201,6 +213,7 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	if len(def.Ings) == 1 {
 		x.Alch = def.Ings[0].Name
 	}
+	x.Due = int(it.Due) // 限时道具的到期时间（unix 秒，0 永久）
 	return x
 }
 

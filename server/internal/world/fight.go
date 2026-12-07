@@ -46,7 +46,9 @@ type battleRoom struct {
 	field int                                    // 战斗背景（加入的人用同一张）
 	// pvp 是玩家对玩家（BATTLE_TYPE_P_vs_P，duel.go）；charaLost：已经有玩家倒下（BATTLE_FLG_CHARALOST，之后逃跑就要扣 DP）
 	pvp, charaLost bool
-	watchers       []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
+	// ending 是 endBattle 结算中：此时 endMember 会逐个清掉成员的 fight，不能再对房间做回合结算（tryResolve 会撞到 nil）
+	ending   bool
+	watchers []*entity // 观战的人（watch.go）：收 BattleStart / BattleTurn / BattleJoin / BattleEnd，不在场上
 }
 
 // member 是站在 slot（或它的宠物位置 slot+5）的玩家。
@@ -125,10 +127,20 @@ func (w *World) startBattle(e *entity, a *data.EncountArea) {
 func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entity, onEnd func(result string, members []*entity)) {
 	b := battle.New(w.rnd)
 	b.GuardScale, b.NoEnemyGuard = w.Rules.EnemyGuardRate, w.Rules.EnemyGuardRate <= 0
+	b.BowDuckBonus = w.Rules.BowDuckBonus
 	w.battleSeq++
 	room := &battleRoom{b: b, started: w.now(), npc: npc, onEnd: onEnd, no: w.battleSeq}
+	// /flymode（rules.flyMode）只在野外遇怪的战斗生效：任务（onEnd）与 NPC（npc）开的战斗不带 FlyCheat
+	noFly := npc != nil || onEnd != nil
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
 		w.joinRoom(room, m, i)
+		if noFly {
+			for _, f := range []*battle.Fighter{b.F[i], b.F[i+battle.SideOffset]} {
+				if f != nil {
+					f.FlyCheat = false
+				}
+			}
+		}
 	}
 	for _, f := range enemies {
 		b.Add(f)
@@ -175,6 +187,18 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 	w.cancelTrade(m)
 	m.clearAction()
+	if isClone(m) { // 强力伴侣（额外新功能）：复制体进每场战斗都自己回满血气（本体与宠物各 70% 的上限）
+		c := m.char
+		if maxHP, maxMP := w.maxHPMP(m); maxHP > 0 {
+			c.HP, c.MP = maxHP, maxMP
+		}
+		if sp := m.pets.Pets[m.pets.Battle]; sp != nil {
+			d, _ := w.petDerive(sp)
+			if d.HP > 0 {
+				sp.HP = d.HP
+			}
+		}
+	}
 	b := room.b
 	p := w.playerFighter(m, slot)
 	b.Add(p)
@@ -191,8 +215,10 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 func (w *World) sendBattleStart(m *entity, field, surprise int) {
 	b := m.fight.b
 	msg := &proto.BattleStart{Field: field, MySlot: m.fight.slot, TurnTime: int(w.Rules.TurnTime / time.Millisecond), Surprise: surprise, Pvp: m.fight.room.pvp,
-		Event: m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
-		Speed: w.battleSpeedPct()}
+		Event:        m.fight.room.npc != nil, // eventEnemyFlag：NPC 开的战斗（客户端放头目的战斗音乐）
+		Speed:        w.battleSpeedPct(),
+		MissileSpeed: w.speedPct(w.Rules.MissileSpeed), // 飞行物（弓箭等）与击飞的速度倍数（额外新功能，rules.missileSpeed / flySpeed）
+		FlySpeed:     w.speedPct(w.Rules.FlySpeed)}
 	for _, f := range b.F {
 		if f != nil {
 			msg.Fighters = append(msg.Fighters, w.fighterInfo(m.fight.room, f))
@@ -250,8 +276,29 @@ func (w *World) stats(e *entity) workStats {
 	s.Luck = max(1, min(5, s.Luck+mods[data.ModLuck]))
 	s.Charm = max(0, min(100, s.Charm+mods[data.ModCharm]))
 	s.Avoid, s.Critical = mods[data.ModAvoid], mods[data.ModCritical]
+	// 四属性：装备的属性加成只在"四系总和不超过人物初始点数总和"的范围内生效（H5 改：原版是每系独立封顶
+	// 100、总和可以超，这里按总和封顶——初始 10 点穿再多属性装还是 10 点，装备只是把点数在四系间挪动）
+	base, want := c.Earth+c.Water+c.Fire+c.Wind, 0
 	for i := range s.Attr {
-		s.Attr[i] = max(0, min(100, s.Attr[i]+attr[i]))
+		s.Attr[i] = max(0, s.Attr[i]+attr[i])
+		want += s.Attr[i]
+	}
+	if cap := base * 10; want > cap { // 超了按比例缩回（保持各系的比值），零头给不出就丢掉
+		f := float64(cap) / float64(want)
+		got := 0
+		for i := range s.Attr {
+			s.Attr[i] = int(float64(s.Attr[i]) * f)
+			got += s.Attr[i]
+		}
+		for i := 0; got < cap && i < 4; i++ { // 取整丢掉的零头补到还有富余的系上
+			if s.Attr[i] < cap/4 {
+				s.Attr[i]++
+				got++
+			}
+		}
+	}
+	for i := range s.Attr {
+		s.Attr[i] = max(0, min(100, s.Attr[i]))
 	}
 	return s
 }
@@ -272,7 +319,7 @@ func (w *World) playerFighter(e *entity, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: c.Name, Sprite: e.sprite, Level: c.Level, HP: hp, MaxHP: s.MaxHP,
 		MP: min(c.MP, s.MaxMP), MaxMP: s.MaxMP, Atk: s.Atk, Def: s.Def, Quick: s.Quick, Charm: s.Charm,
 		Base: [4]float64{float64(c.Vital * 100), float64(c.Str * 100), float64(c.Tgh * 100), float64(c.Dex * 100)},
-		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1}
+		Attr: s.Attr, Luck: s.Luck, Player: true, CharID: int(c.ID), Weapon: -1, FlyCheat: w.Rules.FlyMode}
 	if wp := w.weapon(e.inv); wp != nil {
 		f.Weapon, f.AttackMin, f.AttackMax = wp.Type, wp.AttackMin, wp.AttackMax
 	}
@@ -318,7 +365,7 @@ const BattleTimeLimit = 60 * time.Minute
 func (w *World) battleTimeout(room *battleRoom) {
 	for _, m := range append([]*entity(nil), room.members...) {
 		ft := m.fight
-		if ft == nil || ft.cmd != nil {
+		if ft == nil || ft.cmd != nil || isClone(m) { // 复制体的指令是注入的，不会被超时请出
 			continue
 		}
 		w.sysMsg(m, "时间到，结束战斗。", colorYellow)
@@ -339,7 +386,13 @@ func (w *World) battleTimeout(room *battleRoom) {
 
 // flownHome 是 BATTLE_UltimateExtra 里玩家被击飞的后续：传回记录点（CHAR_LASTTALKELDER）、拆队（CHAR_DischargePartyNoMsg）。
 // 魅力与宠物忠诚度的惩罚在 afterTurn 里按事件扣。提示那一句是 H5 加的（原版只在 debug 时说）。
+// 强力伴侣的复制体被击飞：直接收回（removePartner 会把它从队伍和地图上拿掉），不传回记录点。
 func (w *World) flownHome(e *entity) {
+	if isClone(e) {
+		w.sysMsg(e.partner, "强力伴侣被击飞了，已经收回。", colorYellow)
+		w.removePartner(e, nil, "")
+		return
+	}
 	w.leaveParty(e, false)
 	h := w.elderPos(e)
 	w.placeOnFloor(e, h.Floor, h.X, h.Y, e.dir)
@@ -405,13 +458,32 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 				}
 			}
 		case battle.Magic:
-			// lssproto_B 的 "J|装备位|目标"：装备着的道具上的咒术（MAGIC_GetArrayNo），目标要合咒术的种类（MAGIC_isTargetValid）
-			m, mp := w.equipMagic(e, item)
+			// lssproto_B 的 "J|装备位|目标"：装备着的道具上的咒术（MAGIC_GetArrayNo），目标要合咒术的种类（MAGIC_isTargetValid）。
+			// 私服扩展的第二套咒术：装备位 +100（与地图上 MagicUse 的约定一致），目标编号照旧原样传。
+			which, eslot := 0, item
+			if item >= 100 && item < 100+data.EquipSlots {
+				which, eslot = 1, item-100
+			}
+			m1, m2, mp1 := w.equipMagics(e, eslot)
+			magicName := func(m *data.Magic) string {
+				if m == nil {
+					return "无"
+				}
+				return m.Name
+			}
+			w.log.Info("战斗咒术", "玩家", e.char.Name, "which", which, "装备位", eslot, "目标", target,
+				"第一套", magicName(m1), "第二套", magicName(m2))
+			m, mp := m1, mp1
+			if which == 1 {
+				m, mp = m2, w.magicMP(e, m2, w.game.Items[e.inv[eslot].ID].MagicMP2)
+			} else {
+				mp = w.magicMP(e, m, mp)
+			}
 			if m == nil || m.Field == 2 || !magicTargetValid(m, target) {
 				c = battle.Command{Kind: battle.None}
 				break
 			}
-			c.Magic, c.MP = m, mp
+			c.Magic, c.MP, c.Target = m, mp, target
 			if strings.Contains(m.Option, "SKILL") {
 				c = w.attSkill(e, m, mp, target) // _ITEM_ATTSKILLMAGIC：装备的咒术其实是宠物技能
 			}
@@ -448,9 +520,13 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 }
 
 // tryResolve：这场战斗里每个玩家还在场上的人与宠物都下了指令就结算（BATTLE_ActionSelectCheck）。
+// 复制体不算：它的指令由 resolveTurn 开头注入。
 func (w *World) tryResolve(room *battleRoom) {
 	for _, m := range room.members {
 		ft := m.fight
+		if isClone(m) || ft == nil { // fight 已结算清掉（endMember）的人不再等它的指令
+			continue
+		}
 		if ft.b.F[ft.slot].Alive() && ft.cmd == nil {
 			return
 		}
@@ -462,6 +538,7 @@ func (w *World) tryResolve(room *battleRoom) {
 }
 
 func (w *World) resolveTurn(room *battleRoom) {
+	w.resolveClones(room) // 复制体自动攻击：没有指令的补一个普通攻击（随机目标）
 	cmds := map[int]battle.Command{}
 	for _, m := range room.members {
 		ft := m.fight
@@ -481,7 +558,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 	for _, x := range ev {
 		msg.Events = append(msg.Events, proto.BattleEvent{Actor: x.Actor, Kind: string(x.Kind), Target: x.Target,
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
-			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
+			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
 			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
 	}
@@ -498,6 +575,9 @@ func (w *World) resolveTurn(room *battleRoom) {
 	}
 	// 逃走的人马上离开战斗（BATTLE_Exit），其他人继续打；被击飞的人也离开（BATTLE_UltimateExtra），传回记录点
 	for _, m := range append([]*entity(nil), room.members...) {
+		if m.fight == nil { // 前面的人离场时把它一并带走了（拆队收复制体）
+			continue
+		}
 		p := room.b.F[m.fight.slot]
 		if !p.Escaped && !p.Flown {
 			continue
@@ -570,10 +650,15 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
 	}
+	room.ending = true // 结算中：removePartner / leaveParty 等不能再对这个房间做回合结算
+	defer func() { room.ending = false }()
 	result := ""
 	members := append([]*entity(nil), room.members...)
 	for i, m := range members {
-		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+		if m.fight == nil { // 结算前面的人时被带走了（拆队收复制体）
+			continue
+		}
+		flown := m.fight.b.F[m.fight.slot].Flown
 		r := w.endMember(m, win)
 		if i == 0 {
 			result = r
@@ -639,6 +724,8 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	res.Level = c.Level
 	e.client.Send(res)
+	// 战斗期间若 /wspeed 改过走路速度，这里补发新步速（战斗中收不到广播）
+	e.client.Send(&proto.StepMs{Step: w.clientStepMs()})
 	if pvp {
 		w.duelResult(e, ft)
 		if p.HP <= 0 || p.Escaped {
@@ -663,8 +750,8 @@ func (w *World) endMember(e *entity, win int) string {
 // 原版 BATTLE_AddExp（rules.shareExp: false）：各拿自己打倒的敌人，按各自与敌人的等级差折算（KillExp）；
 // 人物与宠物再乘智慧之果（宠物用主人的），骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6。
 //
-// 经验共享（额外新功能，预设）：人物、出战宠物（含中途收回的那只打倒的）、骑宠打倒的敌人全部加起来，
-// 按战斗结束时还在场的三者里最低的等级折算、乘智慧之果，三者都拿这么多（不是平分）。
+// 经验共享（额外新功能，预设）：我方整队（人物、出战宠物、复制体，各含自己的宠物）打倒的敌人都算自己的，
+// 人物按自己的等级、出战宠物按宠物的等级折算，各自再乘智慧之果；骑宠是骑着时打倒的、按骑宠的等级折算后 × 0.6（同原版）。
 func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 	f := ft.b.F[ft.slot]
 	var rp *Pet
@@ -672,21 +759,26 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 		rp = e.pets.Pets[e.pets.Ride]
 	}
 	if w.Rules.ShareExp {
-		level := e.char.Level
-		if pf := ft.b.F[ft.slot+5]; ft.pet >= 0 && pf != nil && pf.Alive() {
-			level = min(level, pf.Level)
-		}
-		if rp != nil {
-			level = min(level, rp.Level)
-		}
-		total := 0
+		pf := ft.b.F[ft.slot+5]
+		hasPet := ft.pet >= 0 && pf != nil && pf.Alive()
 		for _, x := range ft.b.F {
-			if x != nil && x.Enemy() && x.HP <= 0 && (x.KilledBy == ft.slot || x.KilledBy == ft.slot+5) {
-				total += battle.KillExp(x.Exp, level, x.Level)
+			if x == nil || !x.Enemy() || x.HP > 0 || x.KilledBy < 0 || x.KilledBy >= battle.SideOffset {
+				continue // 只算我方击杀（人物 0-4 / 宠物 5-9，含复制体）
+			}
+			char += battle.KillExp(x.Exp, e.char.Level, x.Level)
+			if hasPet {
+				pet += battle.KillExp(x.Exp, pf.Level, x.Level)
+			}
+			if rp != nil {
+				ride += int(float64(battle.KillExp(x.Exp, rp.Level, x.Level)) * 0.6)
 			}
 		}
-		n := e.addExp.boost(w.Rules.scaleExp(total))
-		return n, n, n
+		petBoost := e.addExp
+		if hasPet && ft.pet >= 0 && e.pets.Pets[ft.pet] != nil && e.pets.Pets[ft.pet].AddExp.secs > 0 {
+			petBoost = e.pets.Pets[ft.pet].AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+		}
+		cx, px, rx := e.addExp.boost(w.Rules.scaleExp(char)), petBoost.boost(w.Rules.scaleExp(pet)), w.Rules.scaleExp(ride)
+		return cx, px, rx
 	}
 	for _, x := range ft.b.F {
 		if x != nil && x.Enemy() && x.HP <= 0 && x.KilledBy == ft.slot {
@@ -696,7 +788,11 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 			}
 		}
 	}
-	return e.addExp.boost(w.Rules.scaleExp(char)), e.addExp.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
+	shareBoost := e.addExp
+	if rp := e.pets.Pets[e.pets.Battle]; !w.Rules.ShareExp && e.pets.Battle >= 0 && rp != nil && rp.AddExp.secs > 0 {
+		shareBoost = rp.AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+	}
+	return e.addExp.boost(w.Rules.scaleExp(char)), shareBoost.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
 }
 
 // gainExp 加经验并检查升级，返回升了几级（CHAR_LevelUpCheck）：
@@ -748,8 +844,13 @@ func (w *World) StatUp(charID, stat int) {
 	})
 }
 
+// spiritNecklace 是四灵兽掉的极品灵项链（宠物转生的收走道具）：地 19629、水 19630、火 19631、风 19632。
+// 掉落的其他编号变异灵项链（19672..19687，合成的失败品）品质差，直接帮玩家丢掉并提示。
+var spiritNecklace = map[int]bool{19629: true, 19630: true, 19631: true, 19632: true}
+
 // giveDrops 是战利品分配（battle.c）：打倒的敌人身上的道具，每人最多拿 3 件，满 3 件后新道具一半机率随机换掉一件；
 // 道具栏满了就拿不到。回传拿到的道具名。
+// H5 改：变异灵项链只有最优档能拿（宠物转生的收走道具），差档直接帮玩家丢掉并提示。
 func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 	var got []int
 	for _, f := range b.F {
@@ -771,9 +872,16 @@ func (w *World) giveDrops(e *entity, b *battle.Battle) []string {
 		if def == nil {
 			continue
 		}
+		if 19672 <= id && id <= 19687 { // 变异灵项链（合成的失败品）：不是极品 19629..19632，直接帮玩家丢掉
+			w.itemMsg(e, fmt.Sprintf("掉落的%s品质太差，被你丢掉了。", def.Name))
+			continue
+		}
 		if w.addItem(e.inv, w.newItem(def)) < 0 {
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
+		}
+		if spiritNecklace[id] { // 极品灵项链
+			w.itemMsg(e, fmt.Sprintf("获得了极品%s！", def.Name))
 		}
 		names = append(names, def.Name)
 		changed = true
@@ -801,7 +909,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 	return &proto.Status{Name: c.Name, Face: c.Face, Level: c.Level, Exp: c.Exp, NextExp: next,
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
-		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans,
+		Attrs: s.Attr[:], BaseAttrs: []int{c.Earth, c.Water, c.Fire, c.Wind}, Hometown: c.Hometown, Trans: c.Trans,
 		Points: c.Points, Detail: w.charDetail(e, s)}
 }
 
@@ -823,7 +931,7 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 		fmt.Sprintf("耐久力 %d（本身 %d　装备 %s）", s.MaxHP, d.HP, sign(s.MaxHP-d.HP)),
 		fmt.Sprintf("气力上限 %d　会心 %s　回避 %s", s.MaxMP, sign(s.Critical), sign(s.Avoid)),
 		fmt.Sprintf("魅力 %d　运气 %d　转生 %d", s.Charm, s.Luck, c.Trans),
-		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0], s.Attr[1], s.Attr[2], s.Attr[3]),
+		fmt.Sprintf("属性 地%d 水%d 火%d 风%d", s.Attr[0]/10, s.Attr[1]/10, s.Attr[2]/10, s.Attr[3]/10),
 		fmt.Sprintf("声望 %d　DP %d", c.Fame/100, c.DP),
 	}
 	next := -1

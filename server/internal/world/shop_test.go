@@ -203,7 +203,15 @@ func TestShopFame(t *testing.T) {
 	if gold != 70000 || fame != 600 {
 		t.Fatalf("应扣 30000 石币与 400 声望：金钱 %d 声望 %d %+v", gold, fame, msgs)
 	}
-	if m, ok := find[*proto.ChatMsg](msgs); !ok || m.Text != "成功扣除声望:4Ｆ" {
+	// 每件道具都有"获得XX"的提示，声望提示是其中一条（不是第一条）
+	found := false
+	for _, m := range msgs {
+		if c, ok := m.(*proto.ChatMsg); ok && c.Text == "成功扣除声望:4Ｆ" {
+			found = true
+			break
+		}
+	}
+	if !found {
 		t.Fatalf("应提示扣除声望：%+v", msgs)
 	}
 }

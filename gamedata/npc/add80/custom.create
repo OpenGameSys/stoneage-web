@@ -1,0 +1,79 @@
+NPCCREATE
+# 福利商店（渔村 61,71）：卖滋润lv2之弓(免气)，价格 0
+{
+floorid=2000
+borncorner=61,71,61,71
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=福利商店
+enemy=npcgen_shop|file:add80/custom/shop_free
+}
+
+# 换礼商（渔村 70,71）：合成装备升级，5 件本级换 1 个下一级宝箱
+{
+floorid=2000
+borncorner=70,71,70,71
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=换礼商
+enemy=npcgen_upgrade|
+}
+
+# 黑暗精灵王（渔村 70,69，刷楼使者旁边）：说话或走上身开打，120 级，会不断放高级魔法（LV4 系 + 毁天灭地），用来练魔法抗性
+{
+floorid=2000
+borncorner=70,73,70,73
+time=0
+createnum=1
+dir=6
+ignoreinvincible=1
+graphicname=100444
+name=黑暗精灵王
+enemy=npcgen_npcenemy|entype:2|enemyno:1690|onebattle:1|startmsg:想练习抗性吗？那就来吧！|deniedmsg:一次只能和我一个人战斗。|endmsg:还不错，有点抗性的样子了。
+}
+
+# 精灵王（渔村 70,66，福利商店旁边）：人物转生（80 级以上，各转带守护兽）/ 宠物转生（带着自己的 79 级玛蕾菲雅），
+# 与漆黑的洞窟地下 20 楼那尊一样，方便不用跑洞
+{
+floorid=2000
+borncorner=70,66,70,66
+time=0
+createnum=1
+dir=6
+ignoreinvincible=1
+graphicname=100444
+name=精灵王
+enemy=npc_transmigration|file:giiru/event/sikkoku/ten.arg
+}
+
+# 积分兑换（渔村 61,67）：宠物换积分（一转 6.0 成长以上换 1 积分）/ 道具换积分
+{
+floorid=2000
+borncorner=61,67,61,67
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=积分兑换
+enemy=npcgen_pointex|
+}
+# 兜恺兑换（渔村 61,69，积分兑换旁边）：铜矿×3 兑铜兜1，×2 一路升到铜兜3；
+# 铜兜3×2 分两支：苍绿之兜1（防高）/ 湛蓝之兜1（HP），各自 ×2 升到 3 阶
+{
+floorid=2000
+borncorner=61,69,61,69
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=兜恺兑换
+enemy=npcgen_helmex|
+}

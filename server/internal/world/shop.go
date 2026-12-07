@@ -362,6 +362,7 @@ func (w *World) shopBuy(p, n *entity, sel string) bool {
 		if w.addItem(p.inv, w.newItem(g.def)) < 0 {
 			break
 		}
+		w.sysMsg(p, "获得"+g.def.Name, colorYellow) // 每件到手的道具都在聊天栏提醒一声
 	}
 	p.char.Gold -= total
 	w.manorTax(n, total) // addNpcFamilyTax：庄园的家族另外得到 10%

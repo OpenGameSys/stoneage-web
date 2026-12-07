@@ -82,6 +82,8 @@ type ItemDef struct {
 	AttribValue int
 	MagicID     int       // 装备着就能用的咒术（magic.txt 编号，-1 没有）
 	MagicMP     int       // 用这个咒术要的 MP（magicusemp）
+	MagicID2    int       // 第二个咒术（私服扩展：itemset6 栏 62，原版没有；-1 没有）
+	MagicMP2    int       // 第二个咒术要的 MP（栏 63，0 时按第一个的 MP）
 	Resist      [6][2]int // 毒、麻、眠、石、醉、乱抗性
 	VanishDrop  bool
 	Uses        int // damagebreak：有次数的道具（ITEM_useWarpForNum）能用几次
@@ -90,6 +92,8 @@ type ItemDef struct {
 	NeedStr, NeedDex, NeedTrans, NeedProfession int
 	// 不能寄放（npc_poolitemshop.c：登出消失、丢弃消失、不能宠物邮寄的都不收）
 	DropAtLogout, CanPetMail bool
+	// ExpDays 是限时道具的有效天数（私服扩展：itemset6 栏 106，0 是永久）；获得时算到期时间存进 Item.Due
+	ExpDays int
 	// 加工 / 料理（item_gen.c）：能当材料（ITEM_CANMERGEFROM）、能做出来（ITEM_CANMERGETO）、成分（ITEM_INGNAME0..4 / INGVALUE0..4）
 	CanMergeFrom, CanMergeTo bool
 	Ings                     []Ingredient
@@ -116,6 +120,13 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 			continue
 		}
 		v := func(col int) int { return num(c[col-1], 0) } // 栏位从 1 起，和 getStringFromIndexWithDelim 一致
+		// numAt 是 v 的越界安全版：私服扩展栏（106 有效天数）老数据没有，缺了当 0
+		numAt := func(c []string, col int) int {
+			if col-1 >= len(c) {
+				return 0
+			}
+			return num(c[col-1], 0)
+		}
 		pair := func(col int) [2]int {
 			a, b := v(col), v(col+1)
 			return [2]int{min(a, b), max(a, b)}
@@ -123,8 +134,11 @@ func LoadItems(dataDir string) (map[int]*ItemDef, error) {
 		d := &ItemDef{Name: c[0], SecretName: c[1], Memo: c[2], Argument: c[3], UseFunc: c[10], AttachFunc: strings.TrimSpace(c[11]), DetachFunc: strings.TrimSpace(c[12]),
 			ID: v(17), Image: v(18), Cost: v(19), Type: v(20), Field: v(21), Target: v(22), Level: v(23),
 			MaxPile: v(25), Durability: v(32), AttackMin: v(36), AttackMax: v(37),
-			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58), VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
+			Attrib: v(54), AttribValue: v(55), MagicID: num(c[55], -1), MagicMP: v(58),
+			MagicID2: num(c[61], -1), MagicMP2: v(63),
+			VanishDrop: v(90) == 1, Uses: v(24), DurInit: v(31),
 			DropAtLogout: v(89) == 1, CanPetMail: v(92) == 1,
+			ExpDays: numAt(c, 106),
 			NeedStr: v(27), NeedDex: v(28), NeedTrans: v(29), NeedProfession: v(30)}
 
 		for i := 0; i < 8; i++ { // 攻 防 敏 体 气 运 魅 回避：38..53

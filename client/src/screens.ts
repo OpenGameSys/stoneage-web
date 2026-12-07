@@ -9,7 +9,7 @@ import { md5 } from "./md5.ts";
 import { Actor } from "./field.ts";
 import type { Connection } from "./net.ts";
 import type { CharSummary, ServerGroup } from "./proto.gen.ts";
-import { FONT, InputBox, OFFSET_640, SYS, measure, type Ui } from "./ui.ts";
+import { FONT, InputBox, OFFSET_640, SCENE_X0, SCENE_X1, SYS, measure, type Ui } from "./ui.ts";
 
 const [OX, OY] = OFFSET_640;
 
@@ -38,9 +38,13 @@ export interface App {
   confirm(text: string, then: (yes: boolean) => void): void; // 原版 commonYesNoWindow
   groups: ServerGroup[];
   lineName: string;
+  lineId: number;                                     // 已选线路的 id（自动重连重放 SelectLine 用，没选过是 -1）
   chars: CharSummary[];
   maxChars: number;
   enterGame(charId: number): void;
+  // 自动重连状态（main.ts 维护，登录画面读它决定要不要显示提示 / 禁止自动登录）
+  reconnecting?: boolean;
+  reconnectAbort?: boolean;
 }
 
 export interface Screen {
@@ -56,11 +60,13 @@ export class LoginScreen implements Screen {
   private app: App;
   private id!: InputBox;
   private pass!: InputBox;
+  private passMd5 = ""; // 上次登录记住的密码（MD5，本机 localStorage）；输入框里重新输入时以输入的为准
   private busy = false;
   // H5 新增的两个对话框（原版账号由官网注册、找回密码也在官网）：注册（账号 / 密码 / 确认密码 / 安全码）、找回密码（账号 / 安全码 / 新密码 / 确认）
   private dialog: "register" | "reset" | null = null;
   private fields: InputBox[] = [];
-  constructor(app: App) { this.app = app; }
+  private switchAccount: boolean; // 「切换帐号」进来的：只带账号回来，密码不自动登录（额外新功能）
+  constructor(app: App, switchAccount = false) { this.app = app; this.switchAccount = switchAccount; }
 
   enter() {
     this.id = new InputBox(this.app.canvas, 456, 154, 92, 16, { maxLength: 16 });
@@ -69,8 +75,18 @@ export class LoginScreen implements Screen {
       if (e.key === "Enter") { e.preventDefault(); if (box === this.id) this.pass.focus(); else this.submit("Login"); }
       if (e.key === "Tab") { e.preventDefault(); (box === this.id ? this.pass : this.id).focus(); }
     });
-    try { this.id.value = localStorage.getItem("sa-account") ?? ""; } catch {}
-    setTimeout(() => (this.id.value ? this.pass : this.id).focus(), 0);
+    try {
+      this.id.value = localStorage.getItem("sa-account") ?? "";
+      // 记住密码（额外新功能）：本机存 MD5，登录成功直接用；改了密码的 MD5 会在服务端比对失败
+      this.passMd5 = localStorage.getItem("sa-pass") ?? "";
+    } catch {}
+    if (this.switchAccount) this.passMd5 = ""; // 切换帐号：不带自动登录的密码，密码框要重新输
+    // 上次的账号带着密码就不用再输：回车直接进（自动重连进行中不自动登录，重连循环自己会走完整序列；切换帐号也不自动登）
+    setTimeout(() => {
+      if (this.app.reconnecting ?? false) { this.pass.focus(); return; }
+      if (this.id.value && this.passMd5) { this.submit("Login", true); return; } // submit 是 async（返回 Promise），不能挂在三元的 .focus() 链里
+      (this.id.value ? this.pass : this.id).focus();
+    }, 0);
   }
 
   leave() { this.id.remove(); this.pass.remove(); this.closeDialog(); }
@@ -79,6 +95,12 @@ export class LoginScreen implements Screen {
     const ui = this.app.ui;
     ui.image(CG.ID_PASS, 400, 300);
     if (this.dialog) { this.dialogFrame(); return; }
+    // 自动重连进行中：左下角提示状态，点 OK 立刻打断重连改用手动登录
+    if (this.app.reconnecting ?? false) {
+      ui.bottomLine = "正在自动重连……点\"OK\"立即手动登录。";
+      if (ui.clicked("ok")) this.app.reconnectAbort = true;
+      if (ui.clicked("quit")) { this.app.reconnectAbort = true; this.id.value = ""; this.pass.value = ""; this.passMd5 = ""; this.id.focus(); }
+    }
     // 输入框所在的木框，点击时把焦点给对应输入框
     if (ui.hitBox(452, 150, 552, 172, "id", false) && ui.clicked("id")) this.id.focus();
     if (ui.hitBox(452, 190, 552, 212, "pass", false) && ui.clicked("pass")) this.pass.focus();
@@ -87,7 +109,7 @@ export class LoginScreen implements Screen {
     if (ok) { ui.image(CG.ID_PASS_OK, 401, 306); ui.bottomLine = "进入游戏。"; }
     if (quit) { ui.image(CG.ID_PASS_QUIT, 401, 306); ui.bottomLine = "结束游戏。"; }
     if (ui.clicked("ok")) this.submit("Login");
-    if (ui.clicked("quit")) { this.id.value = ""; this.pass.value = ""; this.id.focus(); }
+    if (ui.clicked("quit")) { this.id.value = ""; this.pass.value = ""; this.passMd5 = ""; this.id.focus(); }
     // H5 新增：原版账号由官网注册，这里提供注册与找回密码的入口
     // 两个连结在账号 / 密码木框（x 452..552，中心 502）正下方居中，各占一行
     const cx = 502;
@@ -137,8 +159,8 @@ export class LoginScreen implements Screen {
 
   private dialogFrame() {
     const ui = this.app.ui, kind = this.dialog!, x = LoginScreen.DLG_X, y = LoginScreen.DLG_Y;
-    ui.hitBox(0, 0, 800, 600, "dlg-block", false); // 挡住后面登录页的点击
-    ui.box(0, 0, 800, 600, "rgba(0,0,0,0.45)", true);
+    ui.hitBox(SCENE_X0, 0, SCENE_X1, 600, "dlg-block", false); // 挡住后面登录页的点击（含宽屏两端的延伸区）
+    ui.box(SCENE_X0, 0, SCENE_X1, 600, "rgba(0,0,0,0.45)", true);
     if (this.msgOpen) return; // 提示窗（main.ts 的 modal）画在最上面，这时对话框不画
     ui.window(x, y, 6, 5, "login-dlg");
     ui.box(x + 22, y + 10, x + 362, y + 230, "rgba(0,0,0,0.55)", true);
@@ -199,18 +221,26 @@ export class LoginScreen implements Screen {
     }
   }
 
-  private async submit(kind: "Login") {
+  private async submit(kind: "Login", saved = false) {
     if (this.busy) return;
     const account = this.id.value.trim(), password = this.pass.value;
-    if (!account || !password) { this.app.message("请输入账号和密码！"); return; }
-    if (password.length < 8 || password.length > 64) { this.app.message("密码要 8–64 位。"); return; }
+    // saved：进登录画面时用记住的密码直接登录（passMd5）；这时输入框是空的，跳过长度检查
+    const passMd5 = saved && !password ? this.passMd5 : md5(password);
+    if (!account || (!password && !passMd5)) { this.app.message("请输入账号和密码！"); return; }
+    if (password && (password.length < 8 || password.length > 64)) { this.app.message("密码要 8–64 位。"); return; }
     this.busy = true;
     try {
       const net = await this.app.connect();
-      net.send({ t: kind, account, password: md5(password) }); // 只送 MD5，服务端只存、只比对这个值
+      net.send({ t: kind, account, password: passMd5 }); // 只送 MD5，服务端只存、只比对这个值
       const r = await net.once("AuthResult");
-      if (!r.ok) { this.app.message(r.message); return; }
-      try { localStorage.setItem("sa-account", account); } catch {}
+      if (!r.ok) {
+        // 记住的密码失效了（改过密码）：清掉，下次要重新输入
+        this.passMd5 = "";
+        try { localStorage.removeItem("sa-pass"); } catch {}
+        this.app.message(r.message);
+        return;
+      }
+      try { localStorage.setItem("sa-account", account); localStorage.setItem("sa-pass", passMd5); } catch {}
       const list = await net.once("ServerList");
       this.app.groups = list.groups;
       this.app.go(new LineScreen(this.app));
@@ -250,6 +280,11 @@ export class LineScreen implements Screen {
       if (this.group < 0) { this.app.disconnect(); this.app.go(new LoginScreen(this.app)); }
       else this.group = -1;
     }
+    // 切换帐号（额外新功能）：回登录页但不自动登录（密码要重输），换别的账号登录用
+    if (this.group < 0 && ui.textButton(tx + (items.length >> 2) * 128 + 130, ty + 75, "  切换帐号  ", FONT.YELLOW, "switch")) {
+      this.app.disconnect();
+      this.app.go(new LoginScreen(this.app, true));
+    }
     ui.bottomLine = this.group < 0 ? "请选择大区。" : "请选择线路。";
   }
 
@@ -261,6 +296,7 @@ export class LineScreen implements Screen {
     net.send({ t: "SelectLine", id: line.id });
     const sel = await net.once("LineSelected");
     this.app.lineName = sel.name;
+    this.app.lineId = line.id;
     net.send({ t: "CharList" });
     await net.once("CharListResult");
     this.busy = false;

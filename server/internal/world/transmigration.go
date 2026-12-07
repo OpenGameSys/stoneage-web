@@ -10,12 +10,12 @@ import (
 // 转生（原版 npc/npc_transmigration.c，模板 Transmigration；这台服务端开着 _TRANS_6、_PET_TRANS、_PET_2TRANS、
 // _FIX_SUPERPERSON_STRANS、_PROSK99、_NO_CLS_EVENT_255）。漆黑的洞窟地下 20 楼（32021）的精灵王：
 //
-//	人物转生  80 级以上、做完事件 39 / 40 / 42 / 46，按这次是第几转带着指定的宠物（NPC_TransmigrationCheck）：
+//	人物转生  120 级以上（H5 改）、做完事件 39 / 40 / 42 / 46，按这次是第几转带着指定的宠物（NPC_TransmigrationCheck）：
 //	          1..4 转各要一只守护兽（模板 693 地 / 694 水 / 695 火 / 696 风，按顺序），5 转四只都要，
 //	          6 转要一只转生过 2 次的长老宠（乌力乌力 2 / 凯比 112 / 克克尔 102 / 威伯 34）、事件 63 / 136 / 175 / 176 与 15 个魔界之门的碎片（20613）。
 //	          对话：startmsg → mainmsg（确定 / 取消）→ 转生 → yesmsg1 → yesmsg2 → 传回出生村（NPC_Transmigration_selectWindow 0..5）。
 //	宠物转生  身上带着自己的 79 级玛蕾菲雅（模板 718，二转用 401）时找精灵王是宠物转生（NPC_PetTransMan_selectWindow）：
-//	          80 级以上、事件 4 / 69 / 70，选一只 80 级以上、转生不到 2 次的宠物，按玛蕾菲雅与它的成长算新的成长、变回 1 级（GetNewPet）。
+//	          120 级以上（H5 改）、事件 4 / 69 / 70，选一只 80 级以上、转生不到 2 次的宠物，按玛蕾菲雅与它的成长算新的成长、变回 1 级（GetNewPet）。
 //
 // 参数档 giiru/event/sikkoku/ten.arg：四个村子各一行（samugiru / marinasu / jaja / karutarna：Present 是第 n 转送的宠物、Warp 是传回的地点）、
 // maxmsg、PETTRANS 段与 TENSEI:1..5 段，段与段之间用 END 分开。官方的这份没有 TENSEI:6（原版第 6 转的对话取不到就不回应），
@@ -36,7 +36,7 @@ const (
 
 const (
 	transMax      = 6     // _TRANS_6
-	transMinLevel = 80    // NPC_TransmigrationCheck / NPC_PetTransManCheck
+	transMinLevel = 120   // NPC_TransmigrationCheck / NPC_PetTransManCheck（H5 改：120 级以上才能转生）
 	transPetRebel = 718   // 玛蕾菲雅（一转用）
 	transPetRebl2 = 401   // 玛蕾菲雅（_PET_2TRANS：二转用）
 	transShard    = 20613 // 魔界之门的碎片
@@ -44,10 +44,12 @@ const (
 )
 
 var (
-	transElders     = []string{"samugiru", "marinasu", "jaja", "karutarna"} // 出生村（CHAR_SAVEPOINT 的位元 0..3）
-	transGuardians  = [4]int{693, 694, 695, 696}                            // 守护兽的模板
-	transElderPets  = []int{2, 112, 102, 34}                                // 第 6 转要的二转长老宠
-	transNeedEvents = []int{39, 40, 42, 46}
+	transElders    = []string{"samugiru", "marinasu", "jaja", "karutarna"} // 出生村（CHAR_SAVEPOINT 的位元 0..3）
+	transGuardians = [4]int{693, 694, 695, 696}                            // 守护兽的模板
+	transElderPets = []int{2, 112, 102, 34}                                // 第 6 转要的二转长老宠
+	// H5 改：人物转生不再要求四大长老试炼（39/40/42/46）；6 转的雷尔事件与碎片保留。
+	// 宠物转生同样不查事件 4/69/70（petTransCheck 里已放开），只看等级与玛蕾菲雅。
+	transNeedEvents = []int{}
 	transSixEvents  = []int{63, 136, 175, 176}
 	// questTbl：转生时数做完了几个，算进新的基本状态（NPC_TransmigrationQuestCheck）
 	transQuests = []int{1, 2, 4, 5, 8, 12, 14, 15, 16, 17, 19, 22, 27, 30, 31, 34, 35, 38, 44, 45}
@@ -125,7 +127,7 @@ func (w *World) transTalk(p, n *entity) {
 		}
 		switch {
 		case p.char.Level < transMinLevel:
-			w.sysMsg(p, "由于你的等级小于80,没能力进行转宠！", colorWhite)
+			w.sysMsg(p, "由于你的等级小于120,没能力进行转宠！", colorWhite)
 			return
 		case pet.Level > 79: // 原版把超过 79 级的玛蕾菲雅当作非法的清掉
 			if p.pets.Ride == i {
@@ -136,7 +138,8 @@ func (w *World) transTalk(p, n *entity) {
 			w.sysMsg(p, "清除你身上非法玛雷菲雅", colorRed)
 			return
 		case pet.Level == 79:
-			if pet.Owner != p.char.ID {
+			if pet.Owner != 0 && pet.Owner != p.char.ID {
+				// Owner==0 是系统送的（MM 宝箱等没记主人），放行；有主人且不是自己才是捡来的
 				w.sysMsg(p, "你身上的玛雷菲雅，并不是你的啊！", colorWhite)
 				return
 			}
@@ -182,32 +185,7 @@ func (w *World) transCheck(p *entity) int {
 			return -1
 		}
 	}
-	switch {
-	case num < 4:
-		if transFindPet(p, func(pet *Pet) bool { return pet.TempNo == transGuardians[num] }) < 0 {
-			return -1
-		}
-	case num == 4:
-		for _, t := range transGuardians {
-			if transFindPet(p, func(pet *Pet) bool { return pet.TempNo == t }) < 0 {
-				return -1
-			}
-		}
-	default: // 第 6 转
-		if transFindPet(p, transSixPetOK) < 0 {
-			w.sysMsg(p, "你没有带2转的宠物哦!", colorWhite)
-			return -1
-		}
-		for _, ev := range transSixEvents {
-			if !p.eventDone(ev) {
-				return -1
-			}
-		}
-		if w.countItem(p, transShard) < 15 {
-			w.sysMsg(p, "你没有带15个魔界之门的碎片哦!", colorWhite)
-			return -1
-		}
-	}
+	// H5 改：守护兽 / 2 转长老宠的条件也放开（转生只看等级，第 6 转不再要求任何宠物）
 	return num
 }
 
@@ -322,6 +300,13 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 		w.addPet(p, pet)
 		w.sysMsg(p, "拿到"+pet.Name+"。", colorWhite)
 	}
+	if next == 5 { // H5 改：第 5 转随机送一本"九大庄园基础骑证"（26000..26008：红暴巴朵兰恩、蓝暴左迪洛斯、红猩猩格尔格、
+		// 大白象玛恩摩洛斯、红狗拉奇鲁哥、穿山甲卡达鲁卡斯、蓝人龙扬奇洛斯、红蛙卡卡金宝、金飞朵拉比斯）
+		id := 26000 + w.rnd.IntN(9)
+		if def := w.game.Items[id]; def != nil && w.addItem(p.inv, w.newItem(def)) >= 0 {
+			w.sysMsg(p, "精灵王赠你一本"+def.Name+"！", colorYellow)
+		}
+	}
 	c.Elder = village // CHAR_LASTTALKELDER
 	w.petsChanged(p)
 	w.itemsChanged(p)
@@ -332,21 +317,23 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 }
 
 // transDelPets 是 NPC_TransmigrationDelPet（trans 是转生前的次数）。
+// H5 改：守护兽 / 2 转长老宠的条件已放开——身上带着就照原版收走，没有就跳过，不再拦转生。
 func (w *World) transDelPets(p *entity, trans int) bool {
 	var slots []int
 	switch {
 	case trans < 4:
-		slots = append(slots, transFindPet(p, func(pet *Pet) bool { return pet.TempNo == transGuardians[trans] }))
+		if s := transFindPet(p, func(pet *Pet) bool { return pet.TempNo == transGuardians[trans] }); s >= 0 {
+			slots = append(slots, s)
+		}
 	case trans == 4:
 		for _, t := range transGuardians {
-			slots = append(slots, transFindPet(p, func(pet *Pet) bool { return pet.TempNo == t }))
+			if s := transFindPet(p, func(pet *Pet) bool { return pet.TempNo == t }); s >= 0 {
+				slots = append(slots, s)
+			}
 		}
 	default:
-		slots = append(slots, transFindPet(p, transSixPetOK))
-	}
-	for _, s := range slots {
-		if s < 0 {
-			return false
+		if s := transFindPet(p, transSixPetOK); s >= 0 {
+			slots = append(slots, s)
 		}
 	}
 	for _, s := range slots {
@@ -485,15 +472,10 @@ func (w *World) petTransReply(p, n *entity, win *npcWindow, button int, input st
 	}
 }
 
-// petTransCheck 是 NPC_PetTransManCheck：80 级以上、事件 4 / 69 / 70 做完、只带着一只玛蕾菲雅。
+// petTransCheck 是 NPC_PetTransManCheck：120 级以上（事件 4 / 69 / 70 已不要求）、只带着一只玛蕾菲雅。
 func (w *World) petTransCheck(p *entity) bool {
 	if p.char.Level < transMinLevel {
 		return false
-	}
-	for _, ev := range []int{4, 69, 70} {
-		if !p.eventDone(ev) {
-			return false
-		}
 	}
 	n := 0
 	for _, pet := range p.pets.Pets {
@@ -510,7 +492,7 @@ func (w *World) petTransCheck(p *entity) bool {
 // marefia 是 NPC_PetTransManStatus 找的那只：自己的 79 级玛蕾菲雅（要转的宠物还没转过时 718 或 401，转过一次时只认 401）。
 func (w *World) marefia(p *entity, tran int) *Pet {
 	for _, pet := range p.pets.Pets {
-		if pet == nil || pet.Level != 79 || pet.Owner != p.char.ID {
+		if pet == nil || pet.Level != 79 || pet.Owner != 0 && pet.Owner != p.char.ID {
 			continue
 		}
 		if pet.TempNo == transPetRebl2 || (tran == 0 && pet.TempNo == transPetRebel) {
@@ -581,9 +563,9 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 	return transMsg(seg, "main1msg")
 }
 
-// petTransAns 是 NPC_PetTransManGetAns（_PET_2TRANS）：新的成长总和 = (玛蕾菲雅的成长/100)^5 × 1.3（不到 1 当 0）+ 宠物的成长
-// + (宠物等级（最多 130，_ATTESTAION_ID 1）− 100) / Fx，Fx = int((5 − 档次) × 1.2) + 5；一转最多 150、二转最多 200
-// （_PET_TRANS_ABILITY 的 PETTRANSABILITY1 / 2 的预设值；那台服务端的 setup.cf 把一转调成 155，没照抄）。
+// petTransAns 是 NPC_PetTransManGetAns（_PET_2TRANS）：新的成长总和 = (玛蕾菲雅的成长/100)^5 × 2.6（不到 1 当 0）+ 宠物的成长
+// + (宠物等级（最多 130，_ATTESTAION_ID 1）− 100) / Fx，Fx = int((5 − 档次) × 1.2) + 5；上限放开到 999（原版一转 150、二转 200）
+// （H5 把原版的 1.3 调成 2.6：满石 MM 150 转生面板约 +0.9~1.3）。
 func petTransAns(total1, total2, lv, rank, tran int) int {
 	lv = min(lv, 130)
 	t := float64(total1) / 100
@@ -591,14 +573,14 @@ func petTransAns(total1, total2, lv, rank, tran int) int {
 	if t < 1 {
 		t = 0
 	} else {
-		t *= 1.3
+		t *= 2.6
 	}
 	fx := int(float64(5-rank)*1.2) + 5
 	ans := int(t) + total2 + (lv-100)/fx
 	if tran == 0 {
-		return min(ans, 150)
+		return min(ans, 999) // H5 改：一转上限放开（原版 150）
 	}
-	return min(ans, 200)
+	return min(ans, 999) // H5 改：二转上限放开（原版 200）
 }
 
 // petReborn 是 GetNewPet：成长率各加 −2..+2 当作新的 ALLOCPOINT，按总和定档次，再随机加 10 点，

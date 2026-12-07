@@ -139,7 +139,14 @@ export function smartChoose(s: AiSettings, c: SmartContext): AiCommand & { key: 
     return { x, lethal, deficit, need: lethal || low ? deficit * weight(x) * (lethal ? 2 : 1) : 0 };
   }).filter((n) => n.need > 0).sort((a, b) => b.need - a.need);
 
-  const spells = c.inv.filter((it) => it.magic && it.magicField !== 2 && Math.floor(it.magicMp * 80 / 100) <= meF.mp); // 光精 MP 八折（同原版的 AI）
+  // 装备 / 道具栏里的精灵，第一套（magic）加第二套（magic2）：第二套的槽位号 +100（与手动使用、服务端 MagicUse 的约定一致），
+  // 其余字段映射回 magic 系列，后面的估值与执行不用区分两套
+  const allSpells = c.inv.flatMap((it): InvItem[] => [
+    ...(it.magic ? [{ ...it }] : []),
+    ...(it.magic2 ? [{ ...it, slot: it.slot + 100, magic: it.magic2, magicMemo: it.magic2Memo, magicMp: it.magic2Mp,
+      magicField: it.magic2Field, magicTarget: it.magic2Target, magicDead: it.magic2Dead, magicFunc: it.magic2Func, magicOption: it.magic2Option }] : []),
+  ]);
+  const spells = allSpells.filter((it) => it.magicField !== 2 && Math.floor(it.magicMp * 80 / 100) <= meF.mp); // 光精 MP 八折（同原版的 AI）
   const items = c.inv.filter((it) => it.slot >= 9);
   let done = false;
   const send = (kind: AiCommand["kind"], target: number, item: number, label: string, key = "") => {
@@ -191,7 +198,7 @@ export function smartChoose(s: AiSettings, c: SmartContext): AiCommand & { key: 
 
   // 补气：MP 连最便宜的补血精灵都放不了
   if (!done) {
-    const allHeals = c.inv.filter((it) => it.magicFunc === "MAGIC_Recovery");
+    const allHeals = allSpells.filter((it) => it.magicFunc === "MAGIC_Recovery");
     const cheapest = Math.min(...allHeals.map((m) => Math.floor(m.magicMp * 80 / 100)));
     const mpItem = items.find((it) => it.memo.includes("气") && it.memo.includes("回复") && !it.memo.includes("耐久力"));
     if (allHeals.length && meF.mp < cheapest && mpItem) send("item", me, mpItem.slot, "补气");
@@ -215,7 +222,7 @@ export function smartChoose(s: AiSettings, c: SmartContext): AiCommand & { key: 
     const d = c.mem.get("me:attack", atkPrior);
     plans.push({ value: value(new Map([[e.slot, d]]), 0), kind: "attack", target: e.slot, item: -1, label: `攻击：${e.name}`, key: "me:attack", hits: new Map([[e.slot, d]]) });
   }
-  const mpReserve = Math.min(...c.inv.filter((it) => it.magicFunc === "MAGIC_Recovery").map((m) => m.magicMp), 1e9);
+  const mpReserve = Math.min(...allSpells.filter((it) => it.magicFunc === "MAGIC_Recovery").map((m) => m.magicMp), 1e9);
   for (const m of s.magic ? spells.filter((m) => m.magicFunc === "MAGIC_AttMagic") : []) { // "用精灵进攻"关掉：不用攻击精灵
     const key = `me:magic:${m.magic}`, d = c.mem.get(key, atkPrior * 0.8);
     const cost = m.magicMp * (meF.mp - m.magicMp < mpReserve ? 1.5 : 0.3); // 会吃掉补血用的 MP 就贵一点

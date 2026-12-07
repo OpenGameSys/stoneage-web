@@ -1,0 +1,117 @@
+// 商城窗口（额外新功能，原版没有）：右下角的商城按钮打开，仿羽毛传送面板的样式。
+// 上面一排两个 tab：石币商城（0 石币领豪华船生鱼片）、积分商城（福利lv5弓 30 天 10 积分）。
+// 点"购买"送 MallBuy（服务端按白名单发货，石币页扣石币、积分页扣账号积分），Esc / 关闭钮收起。
+import { FONT, measure, type Ui } from "./ui.ts";
+
+export interface MallHost {
+  ui: Ui;
+  gold(): number;                  // 身上的石币
+  points(): number;                // 账号积分（同账号的角色共用，PointInfo）
+  buy(item: number): void;         // MallBuy（服务端按白名单发货）
+  confirm(text: string, then: (yes: boolean) => void): void; // 二次确认弹窗（app.confirm）
+  chat(text: string): void;        // 本地的提示（服务端也会回一句）
+  esc(): boolean;                  // Esc 按着（关窗口）
+  icon(): HTMLCanvasElement | null; // 积分商城页的礼盒装饰（图 24307）
+}
+
+const COIN_TAB = "石币商城";
+const POINT_TAB = "积分商城";
+
+// 石币商城的商品清单：[道具号（服务端 mallGoods 的）, 显示名, 价格文字]
+const COIN_GOODS: [number, string, string][] = [
+  [12808, "豪华船生鱼片", "0 石币"],
+];
+
+// 积分商城的商品清单（服务端 mallGoods 里 Coin=false 的）
+const POINT_GOODS: [number, string, string][] = [
+  [2547, "79级玛蕾菲雅（满成长·宠物转生用）", "5 积分"],
+  [24151, "福利lv5弓（30天）", "10 积分"],
+  [32810, "年兽礼盒（随机一只年兽）", "10 积分"],
+  [2240, "宠技罐头·撕裂伤口1", "50 积分"],
+];
+
+const W = 5, H = 7; // 320×336（积分页 4 个商品，每个独占两行）
+const ROW = 20;
+
+export class MallWindow {
+  open = false;
+  private tab = COIN_TAB;
+  private host: MallHost;
+
+  constructor(host: MallHost) { this.host = host; }
+
+  toggle() { this.open = !this.open; if (this.open) this.tab = COIN_TAB; }
+
+  close() { this.open = false; }
+
+  /** 别的窗口的 DOM 输入框没有；打开时照羽毛面板把整个窗口的范围报给 rects */
+  frame(rects: [number, number, number, number][]) {
+    if (!this.open) return;
+    const ui = this.host.ui;
+    if (this.host.esc()) { this.close(); return; }
+    const x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
+    ui.window(x, y, W, H, "mall-wnd");
+    rects.push([x, y, x + W * 64, y + H * 48]);
+    ui.text(x + W * 32 - 32, y + 16, "商城", FONT.YELLOW);
+    // 分类
+    let tx = x + 28;
+    for (const g of [COIN_TAB, POINT_TAB]) {
+      const on = g === this.tab;
+      if (ui.text(tx, y + 44, g, on ? FONT.YELLOW : FONT.AQUA, `mall-g-${g}`) && !on) {
+        this.tab = g;
+        return;
+      }
+      if (on) ui.box(tx - 4, y + 60, tx + measure(g) + 4, y + 62, "#ffd84a", true);
+      tx += measure(g) + 24;
+    }
+    ui.box(x + 24, y + 66, x + W * 64 - 24, y + 67, "rgba(255,255,255,0.25)", true);
+    if (this.tab === POINT_TAB) this.pointFrame(x, y);
+    else this.coinFrame(x, y);
+    if (ui.text(x + W * 32 - 28, y + H * 48 - 36, "关　闭", FONT.AQUA, "mall-close")) this.close();
+  }
+
+  /** 石币商城页：商品清单（名字 + 价格），点"购买"发货；下面标注身上的石币 */
+  private coinFrame(x: number, y: number) {
+    const ui = this.host.ui;
+    ui.text(x + 28, y + 76, `身上的石币：${this.host.gold()}`, FONT.GRAY);
+    let ly = y + 102;
+    for (const [item, name, price] of COIN_GOODS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
+      ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
+      ly += ROW;
+    }
+  }
+
+  /** 积分商城页：每个商品独占两行（名字一行、价格 + 购买一行），点"购买"按积分扣（账号共用） */
+  private pointFrame(x: number, y: number) {
+    const ui = this.host.ui;
+    ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
+    let ly = y + 102;
+    for (const [item, name, price] of POINT_GOODS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      ly += ROW;
+      ui.text(x + 52, ly, price, FONT.YELLOW);
+      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      ly += ROW + 4;
+    }
+  }
+
+  /** 购买：积分商城先弹确认框（积分扣了不退，防误点），确定后才发给服务端（战斗中服务端会拒绝）；窗口不收起，可以继续买 */
+  private buy(item: number, name: string, price: string) {
+    if (this.tab === POINT_TAB) {
+      this.host.confirm(`确定要花${price}购买${name}吗？`, (yes) => {
+        if (!yes) return;
+        this.host.chat(`购买${name}…`, FONT.YELLOW);
+        this.host.buy(item);
+      });
+      return;
+    }
+    this.host.chat(`购买${name}…`, FONT.YELLOW);
+    this.host.buy(item);
+  }
+}

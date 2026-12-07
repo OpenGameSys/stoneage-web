@@ -1,0 +1,195 @@
+// 商城（额外新功能，原版没有）：右下角商城按钮打开的多 tab 窗口，点"购买"送 MallBuy。
+// 服务端照白名单发货（客户端只送道具号，价格在服务端定，防止改包 0 元购任意道具）。
+// 石币商城扣石币（存在角色上）；积分商城扣账号积分（同账号的角色共用，扣成负数拒绝）。
+package world
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+// mallGoods 是商城的商品清单：道具号 → 商城商品（价格与货币）。石币商城与积分商城共用这一个白名单，
+// 客户端两页的商品都从这里出（client/src/mallwnd.ts 的 COIN_GOODS / POINT_GOODS）。
+// Pet 非 0 时买的不是道具而是宠物（敌人编号），79 级满属性（mallPet 一节），一次一只。
+var mallGoods = map[int]mallItem{
+	12808: {Price: 0, Coin: true},   // 豪华船生鱼片（itemset6 ID=12808，原价 10）：石币 0
+	24151: {Price: 10, Coin: false}, // 福利lv5弓（30 天有效期，ExpDays=30）：积分 10
+	32810: {Price: 10, Coin: false}, // 年兽礼盒（随机一只年兽）：积分 10
+	2240:  {Price: 50, Coin: false}, // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
+	2547:  {Price: 5, Coin: false, Pet: 2547}, // 79 级满属性玛蕾菲雅（宠物转生用）：积分 5
+}
+
+type mallItem struct {
+	Price int  // 价格（石币或积分）
+	Coin  bool // true 石币、false 积分
+	Pet   int  // 非 0：买的是这个敌人编号的宠物（79 级满属性），不发道具
+}
+
+// MallBuy 处理商城购买：item/count 都在白名单与合理范围内才发货，钱不够拒绝。
+func (w *World) MallBuy(charID int, item, count int) {
+	w.Do(func() {
+		e := w.players[charID]
+		if e == nil {
+			return
+		}
+		w.log.Info("商城购买请求", "char", e.char.Name, "item", item, "count", count)
+		g, ok := mallGoods[item]
+		if !ok {
+			w.sysMsg(e, "这件道具不在商城清单里。", colorYellow)
+			return // 不在商城清单里（面板上没有的道具）不发货
+		}
+		if count < 1 || count > 10 {
+			return
+		}
+		if e.fight != nil {
+			w.sysMsg(e, "战斗中不能购买。", colorYellow)
+			return
+		}
+		if g.Pet != 0 { // 买宠物：一次一只，宠物栏要有空位
+			w.mallBuyPet(e, g)
+			return
+		}
+		def := w.game.Items[item]
+		if def == nil {
+			return
+		}
+		total := g.Price * count
+		pointsNow := 0 // 积分购买时扣完的余额（给最后的提示用）
+		free := 0
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil {
+				free++
+			}
+		}
+		if free == 0 {
+			w.sysMsg(e, "道具栏满了，先腾出空位再买。", colorYellow)
+			if !g.Coin { // 积分已扣，退回去
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				w.db.AddPoints(ctx, e.char.AccountID, total)
+				cancel()
+			}
+			return
+		}
+		if count > free {
+			count = free // 同 shopBuy：按空格数买
+		}
+		bought := 0
+		for range count {
+			if w.addItem(e.inv, w.newItem(def)) < 0 {
+				break
+			}
+			bought++
+			w.sysMsg(e, "获得"+def.Name, colorYellow)
+		}
+		if !g.Coin && bought < count { // 积分按实际买到的退差价（addItem 理论上不会再失败，保险）
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if n, err := w.db.AddPoints(ctx, e.char.AccountID, g.Price*(count-bought)); err == nil {
+				pointsNow = n
+			}
+			cancel()
+		}
+		if g.Coin {
+			e.char.Gold -= total
+		}
+		if bought < count {
+			w.sysMsg(e, fmt.Sprintf("道具栏空位不够，只买到了 %d 个。", bought), colorYellow)
+		}
+		if !g.Coin { // 积分购买：提示扣了多少、还剩多少（余额同时经 PointInfo 推给客户端）
+			w.sysMsg(e, fmt.Sprintf("花费 %d 积分购买「%s」× %d，剩余 %d 积分。", g.Price*bought, def.Name, bought, pointsNow), colorYellow)
+		}
+		w.itemsChanged(e)
+	})
+}
+
+// mallBuyPet 是商城买宠物（mallGoods 里 Pet 非 0 的条目）：积分预扣、宠物栏有位置才发货，
+// 失败退分。宠是 79 级满属性玛蕾菲雅（mallPet 一节），转生用。
+func (w *World) mallBuyPet(e *entity, g mallItem) {
+	if e.pets.free() < 0 {
+		w.sysMsg(e, "宠物栏满了，先腾出空位再买。", colorYellow)
+		return
+	}
+	total := g.Price
+	pointsNow := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	n, err := w.db.AddPoints(ctx, e.char.AccountID, -total)
+	cancel()
+	pointsNow = n
+	if errors.Is(err, store.ErrBadPoints) {
+		w.sysMsg(e, fmt.Sprintf("积分不够，买「79级玛蕾菲雅」要 %d 积分（现在 %d）。", total, n), colorYellow)
+		return
+	}
+	if err != nil {
+		w.log.Warn("商城扣积分失败", "char", e.char.Name, "err", err)
+		w.sysMsg(e, "扣积分失败，稍后再试。", colorYellow)
+		return
+	}
+	pet := w.mallPet(g.Pet)
+	if pet == nil {
+		w.sysMsg(e, "商品坏了，请联系管理员。", colorYellow)
+		w.db.AddPoints(context.Background(), e.char.AccountID, total) // 发不出货，退分
+		return
+	}
+	pet.Owner = e.char.ID // 商城买的 MM 要记到购买人名下：宠物转生查 Owner（transTalk 的"并不是你的啊"）
+	if w.addPet(e, pet) < 0 {
+		w.sysMsg(e, "宠物栏满了，先腾出空位再买。", colorYellow)
+		w.db.AddPoints(context.Background(), e.char.AccountID, total) // 退分
+		return
+	}
+	w.petsChanged(e)
+	defer w.sendPointsToAccount(e.char.AccountID)
+	w.sysMsg(e, fmt.Sprintf("花费 %d 积分购买「%s」（Lv%d 满成长），剩余 %d 积分。", total, pet.Name, pet.Level, pointsNow), colorYellow)
+}
+
+// mallPet 是商城卖的 79 级满属性玛蕾菲雅：成长率直接给喂满 25 条极品灵项链后的满石（ALLOCKPOINT 150，
+// 体腕耐敏均匀 37/37/38/38——四色极品项链每条 +2，平均喂的转生配比最常用），档次最高档 5，等级 79
+// （转生 petTransmigrate 要的等级）。最终数值固定（不逐级随机成长）：血 1400 / 攻 250 / 防 250 / 敏 189——
+// 内部值按 battle.Derive 反推（Vital 20264 / Str·Tgh 20026 / Dex 18900），每次卖出的都一样。
+// 转生公式 petTransAns 的五次方项：150/100=1.5 → 1.5⁵×1.3≈9.87，贡献 +9（成长 118 的只 +2）。
+func (w *World) mallPet(enemyID int) *Pet {
+	en := w.game.Battle.Enemies[enemyID]
+	if en == nil || w.game.Battle.Temps[en.TempNo] == nil {
+		return nil
+	}
+	pet := w.petFromEnemy(en)
+	pet.Alloc = [4]int{37, 37, 38, 38} // 喂满 25 条极品灵项链后的成长（总和 150）
+	pet.Rank = 5                       // petLevelUp 的最高倍率档（以后升级照旧按档次随机成长）
+	pet.Level = 79
+	if pet.Level < len(w.game.Battle.LevelExp) {
+		pet.Exp = w.game.Battle.LevelExp[pet.Level]
+	}
+	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 20264, 20026, 20026, 18900
+	pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
+	pet.HP = w.petMaxHP(pet)
+	return pet
+}
+
+// sendPoints 把账号积分发给客户端（PointInfo）：上线时与 GM 加减、商城扣积分后。
+// 积分存在账号上（store 的 accounts.points），同账号的角色共用。
+func (w *World) sendPoints(e *entity) {
+	if e.client == nil || e.char.AccountID <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	n, err := w.db.GetPoints(ctx, e.char.AccountID)
+	if err != nil {
+		w.log.Warn("查积分失败", "char", e.name, "err", err)
+		return
+	}
+	e.client.Send(&proto.PointInfo{Points: n})
+}
+
+// sendPointsToAccount 给某账号在线的所有角色发最新积分（GM 加减、商城扣积分后同步）。
+func (w *World) sendPointsToAccount(accountID int64) {
+	for _, p := range w.players {
+		if p.char.AccountID == accountID {
+			w.sendPoints(p)
+		}
+	}
+}

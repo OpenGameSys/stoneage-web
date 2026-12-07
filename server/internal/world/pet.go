@@ -62,6 +62,8 @@ type Pet struct {
 	Guard bool `json:"guard,omitempty"`
 	// Born 是捕获时的体腕耐敏（扩展资料算实际成长用，petext.go）；旧存档没有
 	Born *[4]int `json:"born,omitempty"`
+	// AddExp 是宠物经验丹的"学习经验的能力"（H5 额外新功能：原版只有人物版的 ITEM_Addexp）
+	AddExp addExp `json:"addexp,omitempty"`
 }
 
 // gbkLen 是字串在原版（GBK）里的字节数：中文 2 个字节。
@@ -95,6 +97,13 @@ func parsePets(s string) *petBag {
 	if s != "" {
 		if err := json.Unmarshal([]byte(s), b); err != nil {
 			return &petBag{Battle: -1, Ride: -1}
+		}
+	}
+	// H5 改：玛蕾菲雅（718 / 401）的等级上限直接放开到 79（转生要的等级），
+	// 原版要带她到处看风景、逐段说话才提高上限（10→15→…→79），太折腾；存档里已存的 limit 也一并覆盖。
+	for _, p := range b.Pets {
+		if p != nil && (p.TempNo == 718 || p.TempNo == 401) {
+			p.LimitLevel = 79
 		}
 	}
 	if b.Battle < 0 || b.Battle >= PetSlots || b.Pets[b.Battle] == nil {
@@ -248,7 +257,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
 		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr,
 		Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
-		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
+		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1, FlyCheat: w.Rules.FlyMode}
 	if p.Mag == nil {
 		p.Mag = &battle.MagicSkill{}
 	}

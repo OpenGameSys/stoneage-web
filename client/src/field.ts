@@ -14,7 +14,8 @@ import type { Quad } from "./renderer.ts";
 export const MOVE: [number, number][] = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
 export let STEP_MS = 260;     // 自己每走一格的时长；原版 260 ms（服务端最短 200 ms，留出余量），服务端按 rules.walkSpeed 缩放后在 EnterFloor.step 送来
 export function setStepMs(ms: number) { if (ms >= 50 && ms <= 2000) STEP_MS = ms; }
-const VIEW = 15;              // 请求地图的半径
+const VIEW = 15;              // 请求地图的半径（竖向够 600 高）
+const VIEW_X = 26;            // 横向请求半径：宽屏（21:9）时场景加宽到 1600，两端各多显示约 300 逻辑像素的地图
 const CG_INVISIBLE = 99;      // 小于等于该值的地块 / 物件编号不绘制（map.cpp drawMap：tile > CG_INVISIBLE 才画；含 20..59 的声音记号、60..79 的事件标记）
 
 // 循环播放的动作（character.cpp：挥手、高兴、生气、悲伤、走动、站立、点头）
@@ -225,6 +226,8 @@ export class Field {
   hideOthers = false; // 系统菜单「人物屏蔽」：不画其他玩家
   showNames = true;   // F11：别人头上的名字（nameOverTheHeadFlag）
   corrections = 0;
+  /** 自己走一步时回调（main.ts 用来把自动遇敌的宝石灯同步关掉：服务端走步会取消 stay） */
+  onWalk?: () => void;
   private waitingWarp = false;
   private assets: Assets;
   private net: Connection;
@@ -234,6 +237,7 @@ export class Field {
     this.net = net;
     net.on("Self", (m) => { this.self = new Actor({ id: m.id, kind: "player", name: m.name, sprite: m.sprite, x: 0, y: 0, dir: 0 }); });
     net.on("EnterFloor", (m) => this.enterFloor(m));
+    net.on("StepMs", (m) => { if (m.step > 0) setStepMs(m.step); }); // /wspeed 改走路速度时即时送达
     net.on("MapData", (m) => this.mapData(m));
     net.on("NpcList", (m) => { this.npcLists.set(m.floor, m.npcs); this.npcPending.delete(m.floor); });
     net.on("PosCorrect", (m) => { this.corrections++; this.self?.warpTo(m.x, m.y, m.dir); this.target = null; this.waitingWarp = false; });
@@ -488,7 +492,7 @@ export class Field {
     const yMax = Math.min(this.height - 1, s.y + VIEW);
     for (let y = Math.max(0, s.y - VIEW); y <= yMax; y++) {
       let x1 = Infinity, x2 = -Infinity;
-      for (let x = Math.max(0, s.x - VIEW); x <= Math.min(this.width - 1, s.x + VIEW); x++)
+      for (let x = Math.max(0, s.x - VIEW_X); x <= Math.min(this.width - 1, s.x + VIEW_X); x++)
         if (!this.walk[y * this.width + x]) { x1 = Math.min(x1, x); x2 = x + 1; }
       if (x1 === Infinity) { flush(y); continue; }
       if (run && (run[0] !== x1 || run[1] !== x2)) flush(y);
@@ -567,6 +571,7 @@ export class Field {
       } else {
         // 先走后等确认：服务端走不通会回 PosCorrect；踩到传送点则等 EnterFloor
         this.net.send({ t: "Move", x: s.x, y: s.y, dir: d });
+        this.onWalk?.(); // 走一步服务端就取消 stay（原地遇敌），客户端同步关掉宝石的亮灯
         s.stepTo(nx, ny, d, now, true);
         if (this.walk[ny * this.width + nx] === 3) { this.waitingWarp = true; this.wantDir = -1; this.target = null; }
       }
@@ -654,7 +659,7 @@ export class Field {
     const gx = Math.round(px), gy = Math.round(py);
     // 背景音乐记号：原版 drawMap 按 y 再 x 扫过读进来的地图，每个记号都调 play_map_bgm，最后一个（y 最大、再 x 最大）算数
     for (let y = Math.max(0, gy - 16); y < Math.min(this.height, gy + 21); y++) {
-      for (let x = Math.max(0, gx - 20); x < Math.min(this.width, gx + 17); x++) {
+      for (let x = Math.max(0, gx - 20); x < Math.min(this.width, gx + VIEW_X + 1); x++) {
         const k = y * this.width + x;
         if (!this.walk[k]) continue;
         const ex = cx + (x - px + (y - py)) * 32, ey = cy + (y - py - (x - px)) * 24;
@@ -667,17 +672,20 @@ export class Field {
     return out;
   }
 
+  /** W 是场景逻辑宽（renderer.sceneW，宽屏时 >800）：quad 全部按 800×600 界面座标登记，只用于剔除画面外的角色 */
   build(now: number, W: number, H: number, labels: Label[]): Quad[] {
     this.actorRects = [];
     const out: Quad[] = [];
     const s = this.self;
     if (!s || this.floor < 0) return out;
     const [px, py] = s.pos(now);
-    const cx = W / 2, cy = H / 2 + 24;
+    // 主角固定画在界面座标的中心 (400, 324)：宽屏时 renderer.drawScene 把所有 quad 统一右移 (场景宽−800)/2，
+    // 所以这里不必知道场景加宽了多少。W 是场景逻辑宽（main.ts 传 renderer.sceneW），只用来剔除画面外的角色
+    const cx = 400, cy = H / 2 + 24;
     const sx = (x: number, y: number) => cx + (x - px + (y - py)) * 32;
     const sy = (x: number, y: number) => cy + (y - py - (x - px)) * 24;
-    const R = VIEW + 2;
-    const x0 = Math.max(0, Math.floor(px) - R), x1 = Math.min(this.width - 1, Math.ceil(px) + R);
+    const R = VIEW + 2, RX = VIEW_X + 2; // 渲染范围：横比竖大（宽屏两端各多 300 逻辑像素）
+    const x0 = Math.max(0, Math.floor(px) - RX), x1 = Math.min(this.width - 1, Math.ceil(px) + RX);
     const y0 = Math.max(0, Math.floor(py) - R), y1 = Math.min(this.height - 1, Math.ceil(py) + R);
 
     // 地面：互不遮挡，按图集页分组减少绘制次数
@@ -711,7 +719,8 @@ export class Field {
       if (this.hideOthers && a !== s && a.kind === "player") continue;
       const [ax, ay] = a.pos(now);
       const ex = sx(ax, ay), ey = sy(ax, ay);
-      if (ex < -100 || ey < -100 || ex > W + 100 || ey > H + 200) continue;
+      // ex 界面座标以 400 为中心：画面实际覆盖 −(W−800)/2 .. 800+(W−800)/2，容差 100 盖住宽图的超出部分
+      if (ex < 400 - W / 2 - 100 || ey < -100 || ex > 400 + W / 2 + 100 || ey > H + 200) continue;
       const walking = a.moving(now) || (a === s && (this.wantDir >= 0 || this.target !== null));
       const f = a.frameOf(this.assets, now, walking);
       if (a.se) { sfx(a.se, ex); a.se = 0; }

@@ -16,3 +16,11 @@ tools/*
 .DS_Store
 Thumbs.db
 CLAUDE.md
+
+# server 子目录的编译产物
+server/bin/
+
+# 本机数据库与备份
+*.db
+*.bak-*
+server/server/

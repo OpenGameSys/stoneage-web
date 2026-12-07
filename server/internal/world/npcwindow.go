@@ -39,12 +39,13 @@ type npcWindow struct {
 	kind        string
 	buttons     int
 	cost, event int
+	remote      bool  // 远程接任务的窗口（QuestTake）：回传不检查与 NPC 的距离
 	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
 	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
-	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons}
+	p.window = &npcWindow{npc: n.id, seq: seq, kind: kind, buttons: buttons, remote: w.remoteWindow}
 	p.client.Send(&proto.NpcWindow{ID: n.id, Kind: kind, Buttons: buttons, Seq: seq, Text: text})
 }
 
@@ -57,6 +58,8 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 		}
 		win := p.window
 		p.window = nil
+		w.remoteWindow = win.remote // 回传处理期间发的新窗口（下一页、道谢…）继承 remote
+		defer func() { w.remoteWindow = false }()
 		if win.npc == 0 {
 			w.itemWindowReply(p, win, button, data)
 			return
@@ -66,7 +69,15 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			return
 		}
 		n := w.floors[p.floor][npcID]
-		if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
+		if n == nil && win.remote { // 远程接任务：玩家多半不在 NPC 的楼层，跨楼层找
+			for _, es := range w.floors {
+				if e := es[npcID]; e != nil {
+					n = e
+					break
+				}
+			}
+		}
+		if n == nil || n.npc == nil || !win.remote && max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
 			return
 		}
 		switch n.npc.Function {
@@ -98,6 +109,12 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			w.exchangeReply(p, n, win, button, data)
 		case "NPCEnemy":
 			w.npcEnemyReply(p, n, win, button, data)
+		case "TowerEntry", "TowerReward":
+			w.towerReply(p, n, win, button)
+		case "UpgradeMan":
+			w.upgradeReply(p, n, win, button, data)
+		case "HelmEx":
+			w.helmExReply(p, n, win, button, data)
 		case "Quiz":
 			w.quizReply(p, n, win, button, data)
 		case "ItemchangeMan":
@@ -110,6 +127,8 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 			w.fmLetterReply(p, n, seq, button, data)
 		case "ManorSman":
 			w.manorSmanReply(p, n, win, button, data)
+		case "PointEx":
+			w.pointExReply(p, n, win, button, data)
 		case "Scheduleman":
 			w.schedulemanReply(p, n, win, button, data)
 		case "FMWarpMan":

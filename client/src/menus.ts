@@ -21,6 +21,8 @@ import type { Field } from "./field.ts";
 import type { Assets } from "./assets.ts";
 import { AiWindow } from "./aisetting.ts";
 import { GmWindow } from "./gm.ts";
+import { WarpWindow } from "./warpwnd.ts";
+import { MallWindow } from "./mallwnd.ts";
 import { QuestWindow } from "./quests.ts";
 import { album } from "./album.ts";
 
@@ -29,6 +31,7 @@ const CG = {
   WND_TITLE_SYSTEM: 26010, WND_TITLE_LOGOUT: 26011, WND_TITLE_CHAT: 26015, WND_TITLE_BGM: 26016, WND_TITLE_SE: 26017,
   WND_TITLE_MOUSE: 26030, WND_TITLE_RESULT: 26018, CLOSE_BTN: 26042, STATUS_GROUP_BTN: 26080, MAP_WND: 26081,
   STATUS_WND: 26073, STATUS_LV_UP_POINT: 26075, STATUS_UP_BTN: 26076, // directdraw.cpp SetAnimTbl 的 8 位图分支（_NEW_CHARDATA_ 的 55266 不在这套资源里）
+  ATTR_PREV_BTN: 26180, ATTR_PREV_BTN_DOWN: 26181, ATTR_NEXT_BTN: 26182, ATTR_NEXT_BTN_DOWN: 26183, // 建角画面的属性 ± 按钮（MakeEditScreen 同款）
   TASK_BAR_BACK: 26012, TASK_BAR_MAP: 26150, TASK_BAR_STATUS: 26152, TASK_BAR_PET: 26154, TASK_BAR_ITEM: 26156,
   TASK_BAR_MAIL: 26158, TASK_BAR_ALBUM: 26160, TASK_BAR_SYSTEM: 26162,
 };
@@ -98,6 +101,7 @@ export interface MenuHost {
   chat(text: string, color: string): void;   // 原版 StockChatBufferLine
   returnHome(): void;                         // 回记录点
   statUp(stat: number): void;                 // 分配升级点数（0 体力、1 腕力、2 耐力、3 敏捷）
+  attrReset(earth: number, water: number, fire: number, wind: number): void; // 重置属性（AttrReset，服务端校验相克规则）
   itemMove(from: number, to: number): void;
   itemUse(slot: number, target: number): void;
   magicUse(slot: number, target: number): void; // 地图上用咒术（lssproto_MU_send）
@@ -123,9 +127,20 @@ export interface MenuHost {
   currentBgm(): number;                         // 正在播的背景音乐编号（节奏设定用）
   uiSe(no: number): void;                       // 界面音效（这一帧就不再放点击声 217）
   gmSend(text: string): void;                   // GM 指令（GmCommand，只有 GM 有选单）
+  warpTo(target: string): void;                 // 羽毛传送（WarpPanel，服务端的白名单 key）
+  mallBuy(item: number): void;                  // 商城购买（MallBuy，服务端按白名单发货）
+  confirm(text: string, then: (yes: boolean) => void): void; // 二次确认弹窗（app.confirm）
+  modalOpen(): boolean;                         // 有没有模态弹窗（确认框等）开着：开着时把商城窗口藏起来，别叠在弹窗下面
+  points(): number;                             // 账号积分（PointInfo，积分商城显示）
+  shopIcon(): HTMLCanvasElement | null;         // 商城图标（图 22885，gem 加载的）
+  giftIcon(): HTMLCanvasElement | null;         // 礼盒图（图 24307，积分商城页装饰）
   gmList(kind: string): void;                   // GM 窗口的清单（GmListReq）
   gmDetail(kind: string, id: number): void;     // 清单里一项的详情（GmDetailReq）
   questReq(): void;                             // 任务日志（QuestReq，打开任务窗口时要一次）
+  questTake(id: number): void;                  // 远程接任务（QuestTake，可接任务行点击时）
+  autoOn(): boolean;                            // 自动任务开着吗（任务窗口"自动"列亮哪条）
+  autoQuestId(): number;                        // 自动任务正在跑的任务（-1 没有）
+  autoToggle(q?: QuestEntry): void;             // 开 / 关自动任务（任务窗口的 [自动] / [自动接] 钮）
   vendor(cmd: string, title: string, kinds: number[], slots: number[], prices: number[]): void; // 摆摊（Vendor）
   partyKick(slot: number): void;                // 状态窗口队伍页的踢人（lssproto_KTEAM_send）
   accountReq(): void;                           // 系统窗口"个人信息"：要账号资料（AccountInfoReq）
@@ -165,6 +180,8 @@ export class Menus {
   readonly ai: AiWindow;
   readonly petWnd: PetWindow;
   readonly gm: GmWindow;
+  readonly warp: WarpWindow;
+  readonly mall: MallWindow;
   readonly quests: QuestWindow;
   readonly mapWnd: MapWindow;
   readonly vendor: VendorWindow;
@@ -193,13 +210,22 @@ export class Menus {
       ui, canvas: host.canvas, send: (t) => host.gmSend(t), list: (k) => host.gmList(k), detail: (k, id) => host.gmDetail(k, id), place: () => host.place(),
       status: () => host.status, pets: () => (this.pets?.pets ?? []).filter((p) => p.slot >= 0 && p.slot < 5).sort((a, b) => a.slot - b.slot),
     });
+    // 羽毛传送（额外新功能）：练级 / 村庄两页的传送链接，点一个送 WarpPanel
+    this.warp = new WarpWindow({
+      ui, send: (target) => host.warpTo(target), chat: (t) => host.chat(t, FONT.YELLOW), esc: () => host.esc(),
+    });
+    // 商城（额外新功能）：石币商城 / 积分商城两页，点"购买"送 MallBuy（服务端按白名单发货）
+    this.mall = new MallWindow({
+      ui, gold: () => this.items.inv.gold, points: () => host.points(), buy: (item) => host.mallBuy(item), confirm: (t, then) => host.confirm(t, then), chat: (t) => host.chat(t, FONT.YELLOW), esc: () => host.esc(), icon: () => host.giftIcon(),
+    });
     this.mapWnd = new MapWindow({ ui, assets: host.assets, root: host.root, field: () => host.field(), walkTo: (x, y) => { const f = host.field(); if (f) f.target = [x, y]; } });
     this.vendor = new VendorWindow({
       ui, canvas: host.canvas, items: () => this.items.inv.items, pets: () => this.pets?.pets ?? [], ridePet: () => this.pets?.ride ?? -1,
       gold: () => this.items.inv.gold, send: (cmd, title = "", kinds = [], slots = [], prices = []) => host.vendor(cmd, title, kinds, slots, prices),
       chat: (t, c) => host.chat(t, c),
     });
-    this.quests = new QuestWindow({ ui, chat: (t, c) => host.chat(t, c), se: (no) => host.uiSe(no), refresh: () => host.questReq() });
+    this.quests = new QuestWindow({ ui, chat: (t, c) => host.chat(t, c), se: (no) => host.uiSe(no), refresh: () => host.questReq(), take: (id) => host.questTake(id),
+      autoOn: () => host.autoOn(), autoQuestId: () => host.autoQuestId(), autoToggle: (q) => host.autoToggle(q) });
     this.actions = new ActionWindow({ ui, act: (no) => host.action(no), emote: (spr) => host.emote(spr) });
     this.family = new FamilyWindow({
       ui, canvas: host.canvas, send: (t) => host.family(t), reply: (w, b, d) => host.fmReply(w, b, d), chat: (t, c) => host.chat(t, c),
@@ -231,17 +257,17 @@ export class Menus {
   /** 有窗口开着（CheckMenuFlag 等：这时画面上方的按钮不画） */
   windowOpen(): boolean {
     return this.statusOpen || this.mapOpen || this.systemOpen || this.petWnd.open || this.items.open || album.open
-      || this.actions.open || this.trade.open || this.ai.open || this.mail.open || this.family.open || this.gm.open || this.quests.open || this.vendor.open;
+      || this.actions.open || this.trade.open || this.ai.open || this.mail.open || this.family.open || this.gm.open || this.quests.open || this.vendor.open || this.warp.open || this.mall.open;
   }
 
   /** 开着几个窗口（主程序按它的增减放开窗口 202 / 关窗口 203 的声音） */
   openCount(): number {
     return [this.statusOpen, this.mapOpen, this.systemOpen, this.petWnd.open, this.items.open, album.open, this.actions.open,
-      this.trade.open, this.ai.open, this.mail.open, this.family.open, this.gm.open, this.quests.open, this.vendor.open].filter(Boolean).length;
+      this.trade.open, this.ai.open, this.mail.open, this.family.open, this.gm.open, this.quests.open, this.vendor.open, this.warp.open, this.mall.open].filter(Boolean).length;
   }
 
   // 原版 menu.cpp：打开道具窗口时关掉地图（MenuToggleFlag &= ~JOY_CTRL_M），打开地图时关掉道具窗口（&= ~JOY_CTRL_I）
-  toggleItems() { this.items.toggle(); if (this.items.open) this.mapOpen = false; }
+  toggleItems() { this.items.toggle(); if (this.items.open) { this.mapOpen = false; this.mall.close(); } } // 打开道具窗口时把商城窗口收起
 
   // 原版：打开状态（Ctrl+S）、宠物（Ctrl+P）、系统（Esc）窗口时 MenuToggleFlag &= JOY_CTRL_I | JOY_CTRL_M，
   // 只留下道具与地图窗口，其他窗口和战斗结果窗口（BattleResultWndFlag）都关掉，所以这三个窗口互斥
@@ -256,7 +282,7 @@ export class Menus {
   toggleSystem() { const open = !this.systemOpen; if (open) this.closeOthers(); this.systemOpen = open; this.go("main"); }
 
   /** 离开地图画面（进战斗、登出）：拿掉宠物改名的 DOM 输入框 */
-  leave() { this.petWnd.leave(); this.gm.leave(); this.vendor.close(false); this.removeAccountBoxes(); }
+  leave() { this.petWnd.leave(); this.gm.leave(); this.vendor.close(false); this.removeAccountBoxes(); this.warp.close(); this.mall.close(); }
 
   /** 战斗胜利后的结果窗口（menu.cpp BattleResultWndFlag），RESULT_WND_CLOSE_TIME 300 帧后自动关闭 */
   showResult(name: string, exp: number, lvUp: boolean, items: string[], pets: ResultPet[] = []) {
@@ -292,6 +318,16 @@ export class Menus {
       return;
     }
 
+    // 羽毛传送面板 / 商城窗口开着时只画它（同 GM 窗口，免得叠到别的窗口上）
+    if (this.warp.open) {
+      this.warp.frame(this.rects);
+      return;
+    }
+    if (this.mall.open) {
+      if (!this.host.modalOpen()) this.mall.frame(this.rects); // 确认框等弹窗开着时先不画商城（免得叠在下面），弹窗关了下一帧自然恢复
+      return;
+    }
+
     if (this.result) this.resultWindow();
     if (this.duel) this.duelWindow();
     if (this.statusOpen) this.statusWindow();
@@ -307,6 +343,8 @@ export class Menus {
     this.quests.frame(this.rects, this.host.esc());
     this.vendor.frame(this.rects, this.host.esc());
     this.gm.frame(this.rects, this.host.esc());
+    this.warp.frame(this.rects);
+    this.mall.frame(this.rects);
   }
 
   /** Ctrl+E / 任务栏的邮件：只留下道具与地图窗口 */
@@ -315,10 +353,10 @@ export class Menus {
   /** 家族功能钮（FIELD_FUNC_CHANNEL）：还没加入家族时"请先加入家族。"，否则开关家族选单 */
   openFamily() { this.family.toggle(); }
 
-  /** 自动战斗开关（系统菜单的"自动战斗"、PageUp / PageDown）：开启时说"开启ＡＩ模式！" */
+  /** 自动战斗开关（系统菜单的"自动战斗"、PageUp / PageDown）：开启时说"开启自动攻击模式！" */
   toggleAuto(say = true) {
     settings.autoBattle = !settings.autoBattle;
-    if (say) this.host.chat(settings.autoBattle ? "开启ＡＩ模式！" : "关闭ＡＩ模式！", FONT.RED);
+    if (say) this.host.chat(settings.autoBattle ? "开启自动攻击模式！" : "关闭自动攻击模式！", FONT.RED);
     this.changed();
   }
 
@@ -358,6 +396,7 @@ export class Menus {
   // 字段位置按 _CHARTITLE_STR_ 定义、_NEW_CHARDATA_ 不用时的分支。
   private statusPage = 0; // statusWndNo：0 状态、1 队伍
   private statusDetail = true; // 状态窗口旁边的详细资料开着
+  private attrEdit: number[] | null = null; // 属性重置的编辑值（null 没在编辑；4 项 0..10）
   private statusWindow() {
     if (this.statusPage === 1) { this.statusPartyWindow(); return; }
     const ui = this.ui, st = this.host.status;
@@ -373,6 +412,12 @@ export class Menus {
     ui.text(x + 170, y - 2, num(st.dp, 8), FONT.WHITE);
     y += 21;
     if (st.trans >= 1 && st.trans <= 5) ui.text(x + 190, y + 2, `转生${TRANS_STR[st.trans]}`, FONT.AQUA);
+    // 称号栏（原版画称号，这套客户端称号没数据）：放「重置属性」的文字钮，居中同名字
+    if (ui.text(x - 6 + Math.max(0, (16 * 7 - measure("重置属性")) / 2), y, "重置属性", FONT.AQUA, "st-attr-reset")) {
+      this.attrEdit = [...st.baseAttrs];
+      this.host.uiSe(202);
+    }
+    if (ui.hovered("st-attr-reset")) ui.bottomLine = "免费重新分配自己的地水火风 10 点（不改装备加成）。";
     y += 19; // _CHARTITLE_STR_：称号栏占 19
     ui.text(x + 50, y, num(st.level, 3), FONT.WHITE); y += 21;
     ui.text(x + 48, y, num(st.exp, 8), FONT.WHITE); y += 21;
@@ -389,9 +434,10 @@ export class Menus {
     if (ui.image(CG.STATUS_GROUP_BTN, x + 59, y, "st-group") && ui.clicked("st-group")) { this.statusPage = 1; this.host.uiSe(202); } // statusWndNo = 1
     if (ui.image(CG.CLOSE_BTN, x + 173, y, "st-close") && ui.clicked("st-close")) this.statusOpen = false;
     // 详细资料（额外新功能，像宠物窗口的扩展资料）：标题右边的钮开关，开着时在状态窗口右边另开一个窗口
+    // （属性重置的编辑面板也在那个位置，编辑中先让位）
     if (ui.text(wx + 214, wy + 8, this.statusDetail ? "［详细▲］" : "［详细▼］", FONT.AQUA, "st-detail")) { this.statusDetail = !this.statusDetail; this.host.uiSe(this.statusDetail ? 202 : 203); }
     if (ui.hovered("st-detail")) ui.bottomLine = "在旁边列出攻防敏的来源、会心回避、属性、声望、魔法熟练度等详细资料。";
-    if (this.statusDetail && st.detail?.length) {
+    if (this.statusDetail && this.attrEdit === null && st.detail?.length) {
       const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
       ui.window(dx, dy, 5, th, "st-detail-wnd");
       this.rects.push([dx, dy, dx + 320, dy + th * 48]);
@@ -442,6 +488,53 @@ export class Menus {
       }
       y += 20;
     }
+    this.attrEditFrame(wx, wy);
+  }
+
+  /** 属性重置（额外新功能）：属性条下方的「重置属性」按钮进编辑模式；编辑时在状态窗口右边
+   * 另开一个编辑面板（和详细资料同一个位置，编辑中详细资料让位），不挤占状态窗口本身。
+   * （建角画面的同款交互：相克边有点时另一边不能加、点数用完从对面挪），面板值与编辑值差着装备加成，
+   * 条照旧画面板值，编辑面板里写编辑值。确认发 AttrReset（服务端照建角规则校验），取消直接退出。 */
+  private attrEditFrame(wx: number, wy: number) {
+    const ui = this.ui, st = this.host.status;
+    if (!st?.baseAttrs?.length) return;
+    const names = ["地", "水", "火", "风"];
+    const colors = [SYS.GREEN, SYS.AQUA, SYS.RED, SYS.YELLOW];
+    if (this.attrEdit === null) return; // 「重置属性」钮在状态窗口的称号栏（statusWindow 里画）
+    // 编辑模式：状态窗口右边另开编辑面板（与详细资料同位置、同宽度）
+    const edit = this.attrEdit;
+    const left = 10 - edit.reduce((a, b) => a + b, 0);
+    const px = wx + 276, py = wy, ph = 48 * 6; // 窗口尺寸 320×288：标题 + 四行 ±（与左边属性条逐行对齐）+ 确定/取消
+    ui.window(px, py, 5, 6, "st-attr-wnd");
+    this.rects.push([px, py, px + 320, py + ph]);
+    ui.text(px + 18, py + 16, "重置属性", FONT.YELLOW);
+    ui.text(px + 120, py + 16, `剩余 ${left} 点`, left > 0 ? FONT.GRAY : FONT.AQUA, "st-attr-left");
+    let ey = py + 179; // 四行与左边状态窗口的属性条（wy+174 起每行 20）逐行对齐
+    edit.forEach((v, i) => {
+      ui.text(px + 24, ey, names[i], colors[i]);
+      ui.text(px + 52, ey, String(v), FONT.WHITE);
+      // 相克（地-火、水-风）的一边有点时另一边不能加（原版规则）
+      const opp = i < 2 ? i + 2 : i - 2;
+      if (ui.button(CG.ATTR_PREV_BTN, px + 130, ey - 4, `ae${i}-`, CG.ATTR_PREV_BTN_DOWN) && v > 0) { edit[i]--; this.host.uiSe(203); }
+      const canUp = left > 0 && edit[opp] === 0;
+      if (ui.button(CG.ATTR_NEXT_BTN, px + 212, ey - 4, `ae${i}+`, CG.ATTR_NEXT_BTN_DOWN) && canUp) {
+        edit[i]++;
+        this.host.uiSe(202);
+      } else if (ui.clicked(`ae${i}+`) && !canUp && left === 0 && edit[opp] === 0) {
+        // 点数用完：从别的属性挪一点过来（原版行为）
+        const from = edit.findIndex((x, k) => k !== i && x > 0);
+        if (from >= 0) { edit[from]--; edit[i]++; this.host.uiSe(202); }
+      }
+      if (ui.hovered(`ae${i}-`) || ui.hovered(`ae${i}+`)) ui.bottomLine = `${names[i]}属性。${["与火相克", "与风相克", "与地相克", "与水相克"][i]}的属性不能同时选择。`;
+      ey += 20; // 属性条行距
+    });
+    if (left > 0) {
+      ui.text(px + 24, ey + 4, "分完 10 点才能确定。", FONT.GRAY);
+    } else if (ui.text(px + 24, ey + 4, "确 定", FONT.YELLOW, "ae-ok") && this.host.attrReset) {
+      this.host.attrReset(edit[0], edit[1], edit[2], edit[3]);
+      this.attrEdit = null;
+    }
+    if (ui.text(px + 110, ey + 4, "取 消", FONT.AQUA, "ae-cancel")) this.attrEdit = null;
   }
 
   // statusWndNo 1：队伍页（menu.cpp：MakeWindowDisp(4, 0, 256, 456) 配底图 CG_STATUS_WND_GROUP_WND，那张图不在这套资源里，自己画）：
@@ -651,8 +744,10 @@ export class Menus {
     }
     if (this.ui.hovered("sys-exp")) this.ui.bottomLine = "打完一场后要不要在聊天栏写得到的经验与物品。";
     y2 += 34;
+    // 羽毛传送（额外新功能）：练级 / 村庄的传送面板
+    if (this.item(x + 140, y2, "    羽毛传送    ", "sys-warp", FONT.YELLOW)) { this.systemOpen = false; this.warp.open = true; }
     // GM 指令：只有服务端发了 GM 选单（config.yaml 的 gms）才有
-    if (this.gm.enabled && this.item(x + 140, y2, "    GM 指令    ", "sys-gm", FONT.YELLOW)) { this.systemOpen = false; this.gm.show(); }
+    if (this.gm.enabled && this.item(x + 140, y2 + 34, "    GM 指令    ", "sys-gm", FONT.YELLOW)) { this.systemOpen = false; this.gm.show(); }
 
     if (this.item(x + 70, y, "    关    闭    ", "sys-close", FONT.AQUA)) this.systemOpen = false;
   }

@@ -411,14 +411,15 @@ func TestBattleFlow(t *testing.T) {
 	if end == nil {
 		t.Fatal("60 回合内战斗没有结束")
 	}
-	// 战斗结束后可以走路；打赢则经验增加
+	// 战斗结束后可以走路；打赢则经验入账（1 级拿 2 点刚好升 2 级，_NEWOPEN_MAXEXP 扣光，
+	// 结算包上的 Exp 是入账前的数，身上的是扣完剩下的）
 	w.Do(func() {
 		e := w.players[int(c.ID)]
 		if e.fight != nil {
 			t.Error("战斗结束后应清掉战斗状态")
 		}
-		if end.Result == "win" && e.char.Exp != end.Exp {
-			t.Errorf("经验应为 %d，实际 %d", end.Exp, e.char.Exp)
+		if end.Result == "win" && end.Exp > 0 && e.char.Exp >= end.Exp {
+			t.Errorf("经验应入账（剩余小于这一场的 %d），实际 %d", end.Exp, e.char.Exp)
 		}
 	})
 }

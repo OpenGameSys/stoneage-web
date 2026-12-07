@@ -510,6 +510,10 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmListReq(id, m.Kind)
 	case *proto.QuestReq:
 		w.QuestReq(id)
+	case *proto.QuestTake:
+		w.QuestTake(id, m.ID)
+	case *proto.WarpRouteReq:
+		w.WarpRouteReq(id, m.To, m.From, m.Npc)
 	case *proto.GmCommand:
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
@@ -534,6 +538,16 @@ func (s *session) handleWorld(m proto.Message) {
 		w.Action(id, m.X, m.Y, m.Action)
 	case *proto.Mind:
 		w.Mind(id, m.Icon)
+	case *proto.SetStayEncount:
+		w.SetStayEncount(id, m.On)
+	case *proto.ClonePartner:
+		w.ClonePartner(id)
+	case *proto.WarpPanel:
+		w.WarpPanel(id, m.Target)
+	case *proto.MallBuy:
+		w.MallBuy(id, m.Item, m.Count)
+	case *proto.AttrReset:
+		w.AttrReset(id, m.Earth, m.Water, m.Fire, m.Wind)
 	case *proto.CardExchange:
 		w.CardExchange(id)
 	case *proto.CardDelete:

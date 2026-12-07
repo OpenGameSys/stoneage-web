@@ -143,7 +143,7 @@ export class AiWindow {
     ry += this.toggleRow(x, ry, "ai-quick", "快速战斗", this.host.quickBattle(),
       "遇敌不进战斗画面、不播动画，照这里的设定自动打完直接回地图（经验写在聊天栏）。", () => this.host.toggleQuick());
     ry += this.toggleRow(x, ry, "ai-enc", "自动遇敌", this.host.autoEncount(),
-      "在站的格子与旁边一格之间来回走引来敌人；手动移动、换地图或耐久力太低就停。", () => this.host.setAutoEncount(!this.host.autoEncount()));
+      "站着不动也会引来敌人（每几秒一战）；走一步、换地图就停。", () => this.host.setAutoEncount(!this.host.autoEncount()));
     ry += this.row(x, ry, "ai-heal", "补血时机", `耐久力低于 ${s.healAt}％`,
       "自己、宠物或队友的 HP 低于这个比例、或预计会被打死，就先补血（肉优先，再挑够补满的精灵或道具）。",
       (d) => { s.healAt = Math.max(0, Math.min(100, s.healAt + 5 * d)); this.save(); });
@@ -188,7 +188,10 @@ export class AiWindow {
       for (const sk of (skills ?? []).filter((x) => x.field !== 2)) out.push({ kind: "skill", name: sk.name, target: skillTargets(sk.target)[0] });
     } else {
       out.push({ kind: "attack", name: "", target: "auto" }, { kind: "guard", name: "", target: "auto" });
-      for (const it of this.host.inv().filter((x) => x.magic && x.magicField !== 2)) out.push({ kind: "magic", name: it.magic, target: magicTargets(it.magicTarget)[0] });
+      for (const it of this.host.inv()) {
+        if (it.magic && it.magicField !== 2) out.push({ kind: "magic", name: it.magic, target: magicTargets(it.magicTarget)[0] });
+        if (it.magic2 && it.magic2Field !== 2) out.push({ kind: "magic", name: it.magic2, target: magicTargets(it.magic2Target)[0] }); // 第二套咒术
+      }
     }
     return out;
   }
@@ -198,7 +201,7 @@ export class AiWindow {
       case "auto": return "智能判断";
       case "attack": return "普通攻击";
       case "guard": return "防御";
-      case "magic": return this.host.inv().some((x) => x.magic === a.name) ? a.name : `${a.name}（没装备）`;
+      case "magic": return this.host.inv().some((x) => x.magic === a.name || x.magic2 === a.name) ? a.name : `${a.name}（没装备）`;
       case "skill": return (skills ?? []).some((x) => x.name === a.name) ? a.name : `${a.name}（这只没有）`;
     }
     return "智能判断";
@@ -215,7 +218,12 @@ export class AiWindow {
   }
 
   private targetsFor(a: AiAction, pet: boolean, skills: PetSkill[] | null): AiTarget[] {
-    if (a.kind === "magic") { const m = this.host.inv().find((x) => x.magic === a.name); return m ? magicTargets(m.magicTarget) : ["auto"]; }
+    if (a.kind === "magic") {
+      const m = this.host.inv().find((x) => x.magic === a.name);
+      if (m) return magicTargets(m.magicTarget);
+      const m2 = this.host.inv().find((x) => x.magic2 === a.name); // 第二套咒术按它自己的目标范围
+      return m2 ? magicTargets(m2.magic2Target) : ["auto"];
+    }
     if (a.kind === "skill") { const sk = (skills ?? []).find((x) => x.name === a.name); return sk ? skillTargets(sk.target) : ["auto"]; }
     return ["auto"];
   }

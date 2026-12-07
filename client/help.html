@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GM 查询 — 道具与宠物</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #16171c; color: #e8e8ea;
+    font: 14px system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: #1d1e25; border-bottom: 1px solid #333;
+    padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0 16px 0 0; }
+  header input { flex: 1; min-width: 200px; background: #101116; border: 1px solid #444; color: #eee;
+    border-radius: 6px; padding: 7px 12px; font-size: 14px; outline: none; }
+  header input:focus { border-color: #7aa2ff; }
+  header label { color: #aaa; display: flex; align-items: center; gap: 4px; user-select: none; cursor: pointer; }
+  header .count { color: #888; font-size: 13px; }
+  #tabs { display: flex; gap: 6px; }
+  #tabs button { background: #101116; border: 1px solid #444; color: #ccc; border-radius: 6px;
+    padding: 6px 14px; cursor: pointer; font-size: 14px; }
+  #tabs button.on { background: #2b3d6b; border-color: #5b7bd5; color: #fff; }
+  main { padding: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px; }
+  .card { background: #1d1e25; border: 1px solid #333; border-radius: 8px; padding: 8px;
+    display: flex; flex-direction: column; gap: 6px; user-select: none; position: relative; }
+  .card:hover { border-color: #5b7bd5; background: #232739; }
+  .card canvas { width: 48px; height: 48px; margin: 0 auto; image-rendering: pixelated; }
+  .card .id { color: #888; font-size: 12px; }
+  .card .name { font-size: 13px; line-height: 1.3; word-break: break-all; }
+  .card .info { color: #8ea0c0; font-size: 11px; line-height: 1.3; }
+  .card .desc { color: #999; font-size: 11px; line-height: 1.4; word-break: break-all; flex: 1; }
+  /* 宠物结构化描述 */
+  .card .row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 11px; }
+  .card .row .lab { color: #777; flex: none; }
+  .card .capt { padding: 1px 7px; border-radius: 8px; font-size: 10px; flex: none; }
+  .card .capt.yes { background: #1d3a25; color: #7ecf8e; border: 1px solid #2d5a38; }
+  .card .capt.no { background: #3a1d1d; color: #cf7e7e; border: 1px solid #5a2d2d; }
+  .card .el { display: inline-flex; align-items: center; gap: 2px; font-size: 11px; }
+  .card .el i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .card .el .e0 i { background: #d8b04a; } .card .el .e1 i { background: #4a9ad8; }
+  .card .el .e2 i { background: #d85a4a; } .card .el .e3 i { background: #7ed89a; }
+  .card .el b { color: #bbb; font-weight: 500; }
+  .card .stat { display: flex; gap: 4px; }
+  .card .stat span { flex: 1; text-align: center; background: #16171d; border-radius: 4px; padding: 2px 0;
+    font-size: 10px; color: #bbb; }
+  .card .stat span b { display: block; color: #e8e8ea; font-size: 12px; font-weight: 600; }
+  .card .stat span.vit b { color: #8fd88f; } .card .stat span.str b { color: #d88f8f; }
+  .card .stat span.tgh b { color: #d8c48f; } .card .stat span.dex b { color: #8fb8d8; }
+  .card .rk { margin-left: auto; padding: 1px 7px; border-radius: 8px; font-size: 10px;
+    background: #2b2440; color: #b9a0e8; border: 1px solid #4a3d6b; flex: none; }
+  .card .grow { color: #999; font-size: 11px; }
+  .card .grow b { color: #ccc; font-weight: 600; }
+  .card .skrow { display: flex; flex-wrap: wrap; gap: 3px; }
+  .card .skrow span { background: #1a2b3a; border: 1px solid #2a4560; color: #8fb8d8; border-radius: 4px;
+    padding: 1px 6px; font-size: 10px; }
+  .card .cmd { width: 100%; background: #2b3d6b; border: 1px solid #4a5f9e; color: #ffd76e;
+    border-radius: 5px; padding: 5px 0; font-size: 13px; cursor: pointer; font-family: inherit; }
+  .card .cmd:hover { background: #35497d; border-color: #5b7bd5; }
+  .card .cmd:active { background: #243459; }
+  #tip { position: fixed; z-index: 9; background: #0e0f13; border: 1px solid #5b7bd5; border-radius: 6px;
+    padding: 6px 10px; font-size: 13px; pointer-events: none; display: none; color: #ffd76e; max-width: 60vw; }
+  #toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); background: #2b3d6b;
+    border: 1px solid #5b7bd5; color: #fff; border-radius: 8px; padding: 8px 18px; display: none; z-index: 10; }
+  main.empty::after { content: "没有匹配的项目"; color: #777; grid-column: 1/-1; text-align: center; padding: 40px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GM 查询</h1>
+  <div id="tabs">
+    <button id="tab-items" class="on">道具</button>
+    <button id="tab-pets">宠物</button>
+    <button id="tab-rides">骑乘</button>
+  </div>
+  <input id="q" type="search" placeholder="搜编号或名字…（支持多个关键字，空格分开）" autofocus>
+  <span class="count" id="count"></span>
+</header>
+<main id="list"></main>
+<div id="tip"></div>
+<div id="toast"></div>
+<script src="helpdata.js"></script>
+<script type="module">
+// 数据：HELPDATA = { items: [{id, n(名字), img(图号), gi(图像索引)}], pets: [{id, n, img(动画号), gi(STAND 首帧索引), lv(等级串)}],
+//   rides: [{n(人物·宠物), img(骑乘形象号), pet(宠物原形象), typ(来源), gi(图像索引), pgi(宠物图), pid(宠物编号)}] }
+const D = window.HELPDATA;
+
+// —— 图像解码（照 client/src/assets.ts imageCanvas 的做法）：i8 页查 palettes.png 第 0 行（白天），rgba 直接用 ——
+const PAGES = new Map();   // "set/page" -> ImageData
+let PALETTE = null;
+const PAGE_FMT = "webp";
+
+async function loadPage(set, page) {
+  const key = set + "/" + page;
+  let p = PAGES.get(key);
+  if (p) return p;
+  p = (async () => {
+    const bmp = await createImageBitmap(await (await fetch(`/assets/pages/${set === 0 ? "i8" : "rgba"}/${String(page).padStart(5, "0")}.${PAGE_FMT}`)).blob(),
+      { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d");
+    g.drawImage(bmp, 0, 0);
+    return g.getImageData(0, 0, bmp.width, bmp.height);
+  })();
+  PAGES.set(key, p);
+  return p;
+}
+
+async function loadPalette() {
+  if (PALETTE) return PALETTE;
+  PALETTE = (async () => {
+    const bmp = await createImageBitmap(await (await fetch("/assets/palettes.png")).blob(),
+      { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d");
+    g.drawImage(bmp, 0, 0);
+    return g.getImageData(0, 0, bmp.width, bmp.height);
+  })();
+  return PALETTE;
+}
+
+// index.bin.gz：图像索引 → { set, page, x, y, w, h, ox, oy }（格式见 server/tools/assetindex/main.go 头注释）
+let IMG = null;   // Map<number, entry>
+async function loadIndex() {
+  const buf = new Uint8Array(await (await fetch("/assets/index.bin.gz")).arrayBuffer());
+  const ds = new DecompressionStream("gzip");
+  const raw = await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer();
+  const v = new DataView(raw);
+  if (v.getUint32(0, true) !== 0x58494153) throw new Error("index.bin.gz 格式不对");
+  let o = 8;
+  const chunks = v.getUint32(o, true); o += 4;
+  IMG = new Map();
+  for (let i = 0; i < chunks; i++) {
+    const c = v.getUint32(o, true), n = v.getUint32(o + 4, true);
+    o += 8;
+    for (let k = 0; k < n; k++, o += 16) {
+      const set = v.getUint8(o);
+      if (set === 255) continue;
+      IMG.set((c << 12) + k, { set, page: v.getInt16(o + 2, true), x: v.getInt16(o + 4, true), y: v.getInt16(o + 6, true),
+        w: v.getInt16(o + 8, true), h: v.getInt16(o + 10, true), ox: v.getInt16(o + 12, true), oy: v.getInt16(o + 14, true) });
+    }
+  }
+}
+
+// 把一张图画到 canvas（等比缩放到 48×48 内）
+async function drawInto(canvas, idx) {
+  const e = IMG.get(idx);
+  if (!e || e.page < 0) return false;
+  const page = await loadPage(e.set, e.page);
+  const out = canvas.getContext("2d");
+  out.clearRect(0, 0, canvas.width, canvas.height);
+  const img = out.createImageData(e.w, e.h);
+  let pal = null;
+  if (e.set === 0) pal = await loadPalette();
+  for (let y = 0; y < e.h; y++) for (let x = 0; x < e.w; x++) {
+    const s = ((e.y + y) * page.width + e.x + x) * 4, d = (y * e.w + x) * 4;
+    if (pal) {
+      const k = page.data[s];
+      if (k === 0) continue;
+      img.data.set(pal.data.subarray(k * 4, k * 4 + 3), d);
+      img.data[d + 3] = 255;
+    } else img.data.set(page.data.subarray(s, s + 4), d);
+  }
+  // 先画到一个临时画布保持原始像素，再等比缩放画到目标
+  const tmp = new OffscreenCanvas(e.w, e.h);
+  tmp.getContext("2d").putImageData(img, 0, 0);
+  const scale = Math.min(48 / e.w, 48 / e.h, 1);
+  const dw = Math.max(1, Math.round(e.w * scale)), dh = Math.max(1, Math.round(e.h * scale));
+  out.imageSmoothingEnabled = false;
+  out.drawImage(tmp, Math.round((48 - dw) / 2), Math.round((48 - dh) / 2), dw, dh);
+  return true;
+}
+
+// —— 列表与搜索 ——
+const list = document.getElementById("list"), q = document.getElementById("q"), count = document.getElementById("count");
+const tip = document.getElementById("tip"), toast = document.getElementById("toast");
+let mode = "items";
+
+function esc(s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function match(item) {
+  const t = q.value.trim().toLowerCase();
+  if (!t) return true;
+  const keys = t.split(/\s+/);
+  const hay = ((item.id ?? item.img) + " " + (item.typ || "") + " " + item.n).toLowerCase();
+  return keys.every((k) => hay.includes(k));
+}
+
+function render() {
+  const data = D[mode].filter(match);
+  count.textContent = data.length + " / " + D[mode].length;
+  list.classList.toggle("empty", data.length === 0);
+  const frag = document.createDocumentFragment();
+  for (const it of data.slice(0, 4000)) {   // 太多一次画完会卡，搜索时最多 4000 张
+    const card = document.createElement("div");
+    card.className = "card";
+    card.dataset.idx = it.gi;
+    const cmd = mode === "items" ? `/item ${it.id}` : mode === "rides" ? `/sprite ${it.img}` : `/pet ${it.id}`;
+    card.dataset.cmd = cmd;
+    let body;
+    if (mode === "rides") {
+      // 骑乘：来源徽标（骑证 / 老虎 / 庄园 / 镶嵌 / 固定）+ 宠物编号（/pet 用的 enemy 编号）
+      const cls = { "骑证": "capt yes", "老虎": "capt no", "庄园": "rk", "镶嵌": "capt no", "固定": "capt yes" }[it.typ] || "capt";
+      const pid = it.pid > 0 ? `#${it.pid}` : "—";
+      body = `<div class="row"><span class="${cls}">${esc(it.typ)}</span><span class="lab">宠物 ${pid}</span></div>` +
+        (it.pgi >= 0 ? `<div class="id">原形象 ${it.pet}</div>` : "");
+    } else if (mode === "pets") {
+      // 宠物：结构化布局（捕获、属性、成长、四维、技能）
+      const capt = it.capt > 0
+        ? `<span class="capt yes">可捕获 · 难度${it.capt}</span>`
+        : `<span class="capt no">不可捕获</span>`;
+      const elName = ["地", "水", "火", "风"];
+      const els = it.attr.map((v, i) => v > 0 ? `<span class="el e${i}"><i></i>${elName[i]}<b>${v}</b></span>` : "").join("");
+      const attrs = els || `<span class="el"><b>无属性</b></span>`;
+      const statLab = ["体", "腕", "耐", "敏"], statCls = ["vit", "str", "tgh", "dex"];
+      const stats = it.base.map((v, i) => `<span class="${statCls[i]}">${statLab[i]}<b>${v}</b></span>`).join("");
+      const sk = (it.sk || []).length ? `<div class="skrow">${it.sk.map((s) => `<span>${esc(s)}</span>`).join("")}</div>` : "";
+      body = capt +
+        `<div class="row"><span class="lab">属性</span>${attrs}<span class="rk">${it.rank} 档</span></div>` +
+        `<div class="stat">${stats}</div>` +
+        `<div class="grow">每级成长 <b>${it.grow[0]}</b> · 初始 <b>${it.grow[1]}</b></div>` +
+        (it.grow100 ? `<div class="grow">预计每级 <b>攻${(it.grow100[0] / 100).toFixed(2)}</b> <b>防${(it.grow100[1] / 100).toFixed(2)}</b> <b>敏${(it.grow100[2] / 100).toFixed(2)}</b> <b>血${(it.grow100[3] / 100).toFixed(2)}</b>${it.total ? ` · 总成长 <b>${it.total.toFixed(2)}</b>` : ""}</div>` : "") + sk;
+    } else {
+      // 道具：种类/等级/加成 + 原版说明
+      const typ = it.typ || (it.ilv ? "" : "其他");
+      const head = [typ, it.ilv ? `Lv${it.ilv}` : ""].filter(Boolean).join(" · ");
+      const info = head ? `<div class="info">${esc(head)}</div>` : "";
+      const mods = (it.mods || []).length
+        ? `<div class="row">${it.mods.map(([l, lo, hi]) => `<span class="el"><b>${l}${hi === undefined ? (lo >= 0 ? "+" : "") + lo : "+" + lo + "~" + (hi >= 0 ? "+" : "") + hi}</b></span>`).join("")}</div>` : "";
+      const desc = it.d ? `<div class="desc">${esc(it.d)}</div>` : "";
+      body = info + mods + desc;
+    }
+    card.innerHTML = `<canvas width="48" height="48"></canvas><div class="id">#${it.id ?? it.img}</div>` +
+      `<div class="name">${esc(it.n)}</div>${body}` +
+      `<button class="cmd" type="button" title="点击复制">${esc(cmd)}</button>`;
+    frag.appendChild(card);
+  }
+  list.replaceChildren(frag);
+  drawVisible();
+}
+
+// 只画视口内的图（IntersectionObserver 懒解码）
+const io = new IntersectionObserver((ents) => {
+  for (const en of ents) if (en.isIntersecting) {
+    io.unobserve(en.target);
+    const idx = Number(en.target.dataset.idx);
+    if (idx >= 0) drawInto(en.target.querySelector("canvas"), idx).catch(() => {});
+  }
+}, { rootMargin: "200px" });
+
+function drawVisible() {
+  for (const card of list.children) io.observe(card);
+}
+
+// —— 复制：clipboard API 在非 https 且非 localhost 的页面不存在，统一用隐藏 textarea + execCommand ——
+function copy(text) {
+  const done = () => {
+    toast.textContent = "已复制：" + text;
+    toast.style.display = "block";
+    clearTimeout(copy.timer);
+    copy.timer = setTimeout(() => (toast.style.display = "none"), 1800);
+  };
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.cssText = "position:fixed;left:-9999px;top:0";
+  document.body.appendChild(ta);
+  ta.focus(); ta.select();
+  try { document.execCommand("copy"); done(); }
+  catch (e) {
+    // execCommand 也不行时（极少数浏览器），退回 clipboard API 或提示手动复制
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => (toast.textContent = "复制失败，请手动选择命令文本"));
+    else toast.textContent = "复制失败，请手动选择命令文本";
+    toast.style.display = "block";
+    clearTimeout(copy.timer);
+    copy.timer = setTimeout(() => (toast.style.display = "none"), 2500);
+  }
+  ta.remove();
+}
+
+list.addEventListener("click", (e) => {
+  const btn = e.target.closest(".cmd");
+  if (btn) { copy(btn.title ? btn.textContent : btn.textContent); return; }
+  const card = e.target.closest(".card");
+  if (card) copy(card.dataset.cmd);
+});
+
+// 悬停提示：命令预览
+list.addEventListener("mousemove", (e) => {
+  const card = e.target.closest(".card");
+  if (!card || e.target.closest(".cmd")) { tip.style.display = "none"; return; }
+  tip.textContent = card.dataset.cmd + " " + card.querySelector(".name").textContent;
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 8) + "px";
+});
+list.addEventListener("mouseleave", () => (tip.style.display = "none"));
+
+// —— 选项卡 ——
+const tabItems = document.getElementById("tab-items"), tabPets = document.getElementById("tab-pets"), tabRides = document.getElementById("tab-rides");
+function setMode(m) {
+  mode = m;
+  tabItems.classList.toggle("on", m === "items");
+  tabPets.classList.toggle("on", m === "pets");
+  tabRides.classList.toggle("on", m === "rides");
+  render();
+}
+tabItems.onclick = () => setMode("items");
+tabPets.onclick = () => setMode("pets");
+tabRides.onclick = () => setMode("rides");
+q.oninput = () => render();
+
+// —— 启动 ——
+(async () => {
+  try {
+    await Promise.all([loadIndex(), loadPalette()]);
+    render();
+  } catch (err) {
+    list.innerHTML = `<div style="grid-column:1/-1;color:#c66;padding:40px;text-align:center">资源加载失败：${esc(String(err))}<br>请确认本页与游戏服务端在同一地址（/assets/ 可访问）。</div>`;
+  }
+})();
+</script>
+</body>
+</html>

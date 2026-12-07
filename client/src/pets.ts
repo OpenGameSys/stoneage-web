@@ -263,6 +263,15 @@ export class PetWindow {
     if (ui.image(CG.RETURN_BTN, x + 100 + 70, y, "pet-return") && ui.clicked("pet-return")) { this.page = 0; this.closeRename(); }
     if (ui.button(CG.PREV_BTN, x + 16 + 16 + 8, y, "pet-prev", CG.PREV_BTN + 1)) { this.closeRename(); this.step(-1); }
     if (ui.button(CG.NEXT_BTN, x + 50 + 16 + 18, y, "pet-next", CG.NEXT_BTN + 1)) { this.closeRename(); this.step(1); }
+    // 丢出钮（额外新功能，给没有右键的触屏用）：原版只能右键点一览页的名字，详细资料页放一个"丢出"。
+    // 就用黄字（原版悬停时会加闪烁框），放在宠物图的右上角；照样弹确认框
+    //（_DROPPETWND"确定要丢出你的宠物吗？"）；骑着的、邮件飞出去的不能丢
+    if (p.state !== "ride" && p.state !== "mail" && p.slot !== this.host.mailPet()) {
+      if (ui.text(wx + 228, wy + 40, "丢出", FONT.YELLOW, "pet-drop")) {
+        this.closeRename();
+        this.host.drop(p.slot);
+      } else if (ui.hovered("pet-drop")) ui.bottomLine = "丢出这只宠物（放在地上，30 秒内可以捡回）。";
+    } else if (ui.hovered("pet-drop")) ui.bottomLine = "丢出这只宠物（放在地上，30 秒内可以捡回）。";
     if (this.renameBox) this.renameWindow(rects);
   }
 
@@ -290,6 +299,16 @@ export class PetWindow {
       const sum = (v: number[]) => v[0] + v[1] + v[2] + v[3] / 4; // 血大约是其他的 4 倍
       lines.push([`实际 ${four(ex.real, f)}`, sum(ex.real) >= sum(ex.grow) ? FONT.GREEN : FONT.RED]);
     } else lines.push(["实际 （捕获后还没升过级）", FONT.GRAY]);
+    // 总成长 = 攻 + 防 + 敏 + 血成长/100（血成长按显示值再除 100 折回一位小数量级）；
+    // 实际比预计好的绿字、差的红字
+    const total = (v: number[]) => (v[0] + v[1] + v[2] + v[3] / 100) / 100;
+    if (ex.grow.length === 4) {
+      const gt = total(ex.grow);
+      if (ex.real.length === 4) {
+        const rt = total(ex.real);
+        lines.push([`总成长 预计 ${gt.toFixed(2)}　实际 ${rt.toFixed(2)}`, rt >= gt ? FONT.GREEN : FONT.RED]);
+      } else lines.push([`总成长 预计 ${gt.toFixed(2)}`, FONT.AQUA]);
+    }
     if (ex.init.length === 4) lines.push([`1 级 ${four(ex.init, (v) => String(v))}`, FONT.WHITE]);
     lines.push([`抗性 ${["毒", "麻", "眠", "石", "醉", "乱"].map((n, i) => `${n}${ex.resist[i] ?? 0}`).join(" ")}`, FONT.WHITE]);
     lines.push([`会心 ${ex.critical}　反击 ${ex.counter}　稀有 ${ex.rare}`, FONT.WHITE]);

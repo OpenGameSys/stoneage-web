@@ -60,6 +60,18 @@ type NpcPos struct {
 	Y    int    `json:"y,omitempty"`
 }
 
+type QuestNpc struct {
+	Name  string `json:"name,omitempty"`
+	Floor int    `json:"floor,omitempty"`
+}
+
+type WarpStep struct {
+	Floor int `json:"floor,omitempty"`
+	X     int `json:"x,omitempty"`
+	Y     int `json:"y,omitempty"`
+	To    int `json:"to,omitempty"`
+}
+
 type VendorEntry struct {
 	Index  int    `json:"index,omitempty"`
 	Kind   int    `json:"kind,omitempty"`
@@ -89,32 +101,41 @@ type BattleFighter struct {
 }
 
 type InvItem struct {
-	Slot        int    `json:"slot,omitempty"`
-	ID          int    `json:"id,omitempty"`
-	Name        string `json:"name,omitempty"`
-	Image       int    `json:"image,omitempty"`
-	Memo        string `json:"memo,omitempty"`
-	Level       int    `json:"level,omitempty"`
-	Pile        int    `json:"pile,omitempty"`
-	Type        int    `json:"type,omitempty"`
-	Field       int    `json:"field,omitempty"`
-	Target      int    `json:"target,omitempty"`
-	Usable      bool   `json:"usable,omitempty"`
-	Equip       int    `json:"equip,omitempty"`
-	Params      string `json:"params,omitempty"`
-	Damage      string `json:"damage,omitempty"`
-	Magic       string `json:"magic,omitempty"`
-	MagicMemo   string `json:"magicMemo,omitempty"`
-	MagicMp     int    `json:"magicMp,omitempty"`
-	MagicField  int    `json:"magicField,omitempty"`
-	MagicTarget int    `json:"magicTarget,omitempty"`
-	MagicDead   bool   `json:"magicDead,omitempty"`
-	MagicFunc   string `json:"magicFunc,omitempty"`
-	MagicOption string `json:"magicOption,omitempty"`
-	Flags       int    `json:"flags,omitempty"`
-	Alch        string `json:"alch,omitempty"`
-	Merged      bool   `json:"merged,omitempty"`
-	Jigsaw      string `json:"jigsaw,omitempty"`
+	Slot         int    `json:"slot,omitempty"`
+	ID           int    `json:"id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	Image        int    `json:"image,omitempty"`
+	Memo         string `json:"memo,omitempty"`
+	Level        int    `json:"level,omitempty"`
+	Pile         int    `json:"pile,omitempty"`
+	Type         int    `json:"type,omitempty"`
+	Field        int    `json:"field,omitempty"`
+	Target       int    `json:"target,omitempty"`
+	Usable       bool   `json:"usable,omitempty"`
+	Equip        int    `json:"equip,omitempty"`
+	Params       string `json:"params,omitempty"`
+	Damage       string `json:"damage,omitempty"`
+	Magic        string `json:"magic,omitempty"`
+	MagicMemo    string `json:"magicMemo,omitempty"`
+	MagicMp      int    `json:"magicMp,omitempty"`
+	MagicField   int    `json:"magicField,omitempty"`
+	MagicTarget  int    `json:"magicTarget,omitempty"`
+	MagicDead    bool   `json:"magicDead,omitempty"`
+	MagicFunc    string `json:"magicFunc,omitempty"`
+	MagicOption  string `json:"magicOption,omitempty"`
+	Magic2       string `json:"magic2,omitempty"`
+	Magic2Memo   string `json:"magic2Memo,omitempty"`
+	Magic2Mp     int    `json:"magic2Mp,omitempty"`
+	Magic2Field  int    `json:"magic2Field,omitempty"`
+	Magic2Target int    `json:"magic2Target,omitempty"`
+	Magic2Dead   bool   `json:"magic2Dead,omitempty"`
+	Magic2Func   string `json:"magic2Func,omitempty"`
+	Magic2Option string `json:"magic2Option,omitempty"`
+	Flags        int    `json:"flags,omitempty"`
+	Alch         string `json:"alch,omitempty"`
+	Merged       bool   `json:"merged,omitempty"`
+	Jigsaw       string `json:"jigsaw,omitempty"`
+	Due          int    `json:"due,omitempty"`
 }
 
 type BattleEvent struct {
@@ -145,6 +166,7 @@ type BattleEvent struct {
 	Level     int    `json:"level,omitempty"`
 	MaxHp     int    `json:"maxHp,omitempty"`
 	Att       string `json:"att,omitempty"`
+	Joint     int    `json:"joint,omitempty"`
 }
 
 type ShopItem struct {
@@ -309,6 +331,12 @@ type Mind struct {
 }
 
 func (*Mind) MsgType() string { return "Mind" }
+
+type SetStayEncount struct {
+	On bool `json:"on,omitempty"`
+}
+
+func (*SetStayEncount) MsgType() string { return "SetStayEncount" }
 
 type Trade struct {
 	Cmd    string `json:"cmd,omitempty"`
@@ -622,6 +650,20 @@ type QuestReq struct {
 
 func (*QuestReq) MsgType() string { return "QuestReq" }
 
+type QuestTake struct {
+	ID int `json:"id,omitempty"`
+}
+
+func (*QuestTake) MsgType() string { return "QuestTake" }
+
+type WarpRouteReq struct {
+	To   int    `json:"to,omitempty"`
+	From int    `json:"from,omitempty"`
+	Npc  string `json:"npc,omitempty"`
+}
+
+func (*WarpRouteReq) MsgType() string { return "WarpRouteReq" }
+
 type GmDetailReq struct {
 	Kind string `json:"kind,omitempty"`
 	ID   int    `json:"id,omitempty"`
@@ -633,6 +675,33 @@ type Logout struct {
 }
 
 func (*Logout) MsgType() string { return "Logout" }
+
+type ClonePartner struct {
+}
+
+func (*ClonePartner) MsgType() string { return "ClonePartner" }
+
+type WarpPanel struct {
+	Target string `json:"target,omitempty"`
+}
+
+func (*WarpPanel) MsgType() string { return "WarpPanel" }
+
+type MallBuy struct {
+	Item  int `json:"item,omitempty"`
+	Count int `json:"count,omitempty"`
+}
+
+func (*MallBuy) MsgType() string { return "MallBuy" }
+
+type AttrReset struct {
+	Earth int `json:"earth,omitempty"`
+	Water int `json:"water,omitempty"`
+	Fire  int `json:"fire,omitempty"`
+	Wind  int `json:"wind,omitempty"`
+}
+
+func (*AttrReset) MsgType() string { return "AttrReset" }
 
 type Flags struct {
 	Flags int `json:"flags,omitempty"`
@@ -656,9 +725,17 @@ func (*GmList) MsgType() string { return "GmList" }
 type QuestLog struct {
 	Quests    []QuestEntry `json:"quests,omitempty"`
 	Available []QuestEntry `json:"available,omitempty"`
+	Npcs      []QuestNpc   `json:"npcs,omitempty"`
 }
 
 func (*QuestLog) MsgType() string { return "QuestLog" }
+
+type WarpRoute struct {
+	OK    bool       `json:"ok,omitempty"`
+	Steps []WarpStep `json:"steps,omitempty"`
+}
+
+func (*WarpRoute) MsgType() string { return "WarpRoute" }
 
 type GmDetail struct {
 	Kind  string   `json:"kind,omitempty"`
@@ -936,29 +1013,30 @@ type Self struct {
 func (*Self) MsgType() string { return "Self" }
 
 type Status struct {
-	Name     string   `json:"name,omitempty"`
-	Face     int      `json:"face,omitempty"`
-	Level    int      `json:"level,omitempty"`
-	Exp      int      `json:"exp,omitempty"`
-	NextExp  int      `json:"nextExp,omitempty"`
-	HP       int      `json:"hp,omitempty"`
-	MaxHp    int      `json:"maxHp,omitempty"`
-	Mp       int      `json:"mp,omitempty"`
-	MaxMp    int      `json:"maxMp,omitempty"`
-	Atk      int      `json:"atk,omitempty"`
-	Def      int      `json:"def,omitempty"`
-	Agi      int      `json:"agi,omitempty"`
-	Charm    int      `json:"charm,omitempty"`
-	DP       int      `json:"dp,omitempty"`
-	Vital    int      `json:"vital,omitempty"`
-	Str      int      `json:"str,omitempty"`
-	Tgh      int      `json:"tgh,omitempty"`
-	Dex      int      `json:"dex,omitempty"`
-	Attrs    []int    `json:"attrs,omitempty"`
-	Hometown int      `json:"hometown,omitempty"`
-	Trans    int      `json:"trans,omitempty"`
-	Points   int      `json:"points,omitempty"`
-	Detail   []string `json:"detail,omitempty"`
+	Name      string   `json:"name,omitempty"`
+	Face      int      `json:"face,omitempty"`
+	Level     int      `json:"level,omitempty"`
+	Exp       int      `json:"exp,omitempty"`
+	NextExp   int      `json:"nextExp,omitempty"`
+	HP        int      `json:"hp,omitempty"`
+	MaxHp     int      `json:"maxHp,omitempty"`
+	Mp        int      `json:"mp,omitempty"`
+	MaxMp     int      `json:"maxMp,omitempty"`
+	Atk       int      `json:"atk,omitempty"`
+	Def       int      `json:"def,omitempty"`
+	Agi       int      `json:"agi,omitempty"`
+	Charm     int      `json:"charm,omitempty"`
+	DP        int      `json:"dp,omitempty"`
+	Vital     int      `json:"vital,omitempty"`
+	Str       int      `json:"str,omitempty"`
+	Tgh       int      `json:"tgh,omitempty"`
+	Dex       int      `json:"dex,omitempty"`
+	Attrs     []int    `json:"attrs,omitempty"`
+	BaseAttrs []int    `json:"baseAttrs,omitempty"`
+	Hometown  int      `json:"hometown,omitempty"`
+	Trans     int      `json:"trans,omitempty"`
+	Points    int      `json:"points,omitempty"`
+	Detail    []string `json:"detail,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }
@@ -1100,15 +1178,17 @@ type Pong struct {
 func (*Pong) MsgType() string { return "Pong" }
 
 type BattleStart struct {
-	Field    int             `json:"field,omitempty"`
-	MySlot   int             `json:"mySlot,omitempty"`
-	TurnTime int             `json:"turnTime,omitempty"`
-	Surprise int             `json:"surprise,omitempty"`
-	Fighters []BattleFighter `json:"fighters,omitempty"`
-	Pvp      bool            `json:"pvp,omitempty"`
-	Event    bool            `json:"event,omitempty"`
-	Watch    bool            `json:"watch,omitempty"`
-	Speed    int             `json:"speed,omitempty"`
+	Field        int             `json:"field,omitempty"`
+	MySlot       int             `json:"mySlot,omitempty"`
+	TurnTime     int             `json:"turnTime,omitempty"`
+	Surprise     int             `json:"surprise,omitempty"`
+	Fighters     []BattleFighter `json:"fighters,omitempty"`
+	Pvp          bool            `json:"pvp,omitempty"`
+	Event        bool            `json:"event,omitempty"`
+	Watch        bool            `json:"watch,omitempty"`
+	Speed        int             `json:"speed,omitempty"`
+	MissileSpeed int             `json:"missileSpeed,omitempty"`
+	FlySpeed     int             `json:"flySpeed,omitempty"`
 }
 
 func (*BattleStart) MsgType() string { return "BattleStart" }
@@ -1146,6 +1226,18 @@ type Inventory struct {
 
 func (*Inventory) MsgType() string { return "Inventory" }
 
+type StepMs struct {
+	Step int `json:"step,omitempty"`
+}
+
+func (*StepMs) MsgType() string { return "StepMs" }
+
+type PointInfo struct {
+	Points int `json:"points,omitempty"`
+}
+
+func (*PointInfo) MsgType() string { return "PointInfo" }
+
 // Message 是所有消息共有的接口。
 type Message interface{ MsgType() string }
 
@@ -1175,6 +1267,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Action{}
 	case "Mind":
 		m = &Mind{}
+	case "SetStayEncount":
+		m = &SetStayEncount{}
 	case "Trade":
 		m = &Trade{}
 	case "Party":
@@ -1265,10 +1359,22 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &GmListReq{}
 	case "QuestReq":
 		m = &QuestReq{}
+	case "QuestTake":
+		m = &QuestTake{}
+	case "WarpRouteReq":
+		m = &WarpRouteReq{}
 	case "GmDetailReq":
 		m = &GmDetailReq{}
 	case "Logout":
 		m = &Logout{}
+	case "ClonePartner":
+		m = &ClonePartner{}
+	case "WarpPanel":
+		m = &WarpPanel{}
+	case "MallBuy":
+		m = &MallBuy{}
+	case "AttrReset":
+		m = &AttrReset{}
 	default:
 		return nil, fmt.Errorf("未知消息类型 %q", head.T)
 	}

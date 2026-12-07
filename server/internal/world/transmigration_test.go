@@ -124,7 +124,7 @@ func TestTransmigrationRefuse(t *testing.T) {
 	guardian := enemyPet(t, w, 1373, 50, c.ID)
 	w.Do(func() {
 		p := w.players[id]
-		p.char.Level, p.char.Points = 80, 3
+		p.char.Level, p.char.Points = 120, 3
 		for _, ev := range []int{39, 40, 42, 46} {
 			p.setEventDone(ev)
 		}
@@ -145,7 +145,7 @@ func TestTransmigrationRefuse(t *testing.T) {
 	w.NpcWindowReply(id, n.id, win.Seq, BtnCancel, "")
 	transWin(t, cl, "欢迎随时来我这里")
 	w.Do(func() {
-		if c := w.players[id].char; c.Trans != 0 || c.Level != 80 {
+		if c := w.players[id].char; c.Trans != 0 || c.Level != 120 {
 			t.Errorf("取消了不应转生：%d 转 %d 级", c.Trans, c.Level)
 		}
 	})
@@ -168,7 +168,7 @@ func TestPetTransmigration(t *testing.T) {
 	slot := -1
 	w.Do(func() {
 		p := w.players[id]
-		p.char.Level = 80
+		p.char.Level = 120
 		for _, ev := range []int{4, 69, 70} {
 			p.setEventDone(ev)
 		}
@@ -236,10 +236,10 @@ func TestGMTensei(t *testing.T) {
 		}
 		return m.Text
 	}
-	if r := run("/tensei"); !strings.Contains(r, "80 级以上") {
+	if r := run("/tensei"); !strings.Contains(r, "120 级以上") {
 		t.Errorf("1 级不能转生：%s", r)
 	}
-	run("/lv 100")
+	run("/lv 120")
 	if r := run("/tensei"); !strings.Contains(r, "转生为 1 转") {
 		t.Errorf("/tensei 应转生：%s", r)
 	}
@@ -270,7 +270,7 @@ func TestTransQuestHints(t *testing.T) {
 	}
 	w.Do(func() {
 		p := w.players[id]
-		p.char.Level = 80
+		p.char.Level = 120
 		p.setEventDone(39)
 		p.setEventDone(40)
 	})

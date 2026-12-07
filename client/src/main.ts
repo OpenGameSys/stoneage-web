@@ -7,16 +7,18 @@ import { Connection, trafficRates } from "./net.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
-import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, Ui, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
+import { FONT, FONT_FAMILY, FONT_SIZE, InputBox, Mouse, SCENE_X0, SCENE_X1, Ui, clearOverlay, drawOverlay, fitOverlay, fitView, measure } from "./ui.ts";
 import { FONT_PAL, Menus, saveSettings, settings } from "./menus.ts";
 import { ACTION_KEYS } from "./actions.ts";
 import { ETC, FieldPanel } from "./fieldpanel.ts";
 import { BattleScreen } from "./battle.ts";
+import { gem, GEM_POS, AUTO_POS, PARTNER_POS, FEATHER_POS, SHOP_POS } from "./gem.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
-import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
+import { AutoTask } from "./autotask.ts";
+import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CBattleStart, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
 const ASSETS = params.get("assets") ?? "/assets/";
@@ -83,6 +85,9 @@ type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesn
   | { kind: "npc"; win: S2CNpcWindow; lines: string[] } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
 
+/** 有没有模态弹窗开着（确认框 / NPC 窗口 / 商店等）：别的窗口（如商城）用它把自己隐藏，免得叠在弹窗下面 */
+export function modalOpen(): boolean { return modal != null; }
+
 // 道具店（shop.ts）：回传照 NPC 窗口的 NpcWindowReply，data 是原版的字串
 const BAG_SLOTS = 45, EQUIP_SLOTS = 9;
 addEventListener("pagehide", (e) => { field?.saveSeen(); if (!e.persisted) renderer.dispose(); }); // 真的关掉页面时交还显存
@@ -111,7 +116,7 @@ function drawModal() {
   // 输入框是 DOM 元素：窗口关掉（或换成别的窗口）就拿掉
   if (npcInput && !(modal?.kind === "npc" && (modal.win.kind === "wideinput" || modal.win.kind === "input"))) { npcInput.remove(); npcInput = null; }
   if (!modal) return;
-  ui.hitBox(0, 0, 800, 600, "modal-block", false); // 挡住下面画面的点击
+  ui.hitBox(SCENE_X0, 0, SCENE_X1, 600, "modal-block", false); // 挡住下面画面的点击（含宽屏两端的延伸区）
   if (modal.kind === "msg") {
     const width = Math.max(...modal.lines.map((l) => measure(l)), measure("ＯＫ"));
     const w = Math.floor(width / 64) + 2, h = Math.max(2, Math.ceil((modal.lines.length * 30 + 40) / 48));
@@ -133,10 +138,20 @@ function drawModal() {
       (data) => app.net?.send({ t: "NpcWindowReply", id: w.id, seq: w.seq, button: 0, data }));
     if (!petSkillShop.open) modal = null;
   } else {
-    ui.image(CG.COMMON_WIN_YORO, 400, 300);
-    ui.text(400 - measure(modal.text) / 2, 260, modal.text, FONT.WHITE);
-    const yes = ui.button(CG.COMMON_YES_BTN, 400, 300, "modal-yes"), no = ui.button(CG.COMMON_NO_BTN, 400, 300, "modal-no");
-    if (yes || no) { const then = modal.then; modal = null; then(yes); }
+    // 是/否确认框：仿 msg 的九宫格小窗居中（原来那张 52×90 的图和两个按钮都画在 (400,300)，
+    // 会跟商城等居中窗口叠在一起，是/否两个按钮也互相重叠）
+    const lines = npcWindowLines(modal.text, 36);
+    const width = Math.max(...lines.map((l) => measure(l)), measure("确　定　　取　消"));
+    const w = Math.max(3, Math.floor(width / 64) + 2), h = Math.max(2, Math.ceil((lines.length * 30 + 40) / 48));
+    const x = Math.floor((800 - w * 64) / 2), y = Math.floor((600 - h * 48) / 2);
+    ui.window(x, y, w, h);
+    lines.forEach((l, j) => ui.text(x + (w * 64 - measure(l)) / 2, y + j * 30 + 30, l, FONT.WHITE));
+    const btnY = y + lines.length * 30 + 26;
+    const yes = ui.textButton(x + w * 32 - measure("确　定") - 12, btnY, "确　定", FONT.YELLOW, "modal-yes");
+    const no = ui.textButton(x + w * 32 + 12, btnY, "取　消", FONT.AQUA, "modal-no");
+    if (yes || no || keyPressed.has("Enter") || keyPressed.has("Escape")) {
+      const then = modal.then; modal = null; then(yes);
+    }
   }
 }
 
@@ -241,9 +256,76 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
 
 // ---------------------------------------------------------------------------
 
+// ---------------- 自动重连 ----------------
+// 断线（看门狗、服务器重启、网络抖动）后不用回到登录画面重新点：每 2 秒重放一次
+// 登录 → 选线路 → 进角色的完整序列，90 秒还没成功就放弃，回到登录画面让人手动登。
+// 顶号防护：刚进游戏 15 秒内就断线（重连上去马上又被踢，与正在登录的另一端互踢循环）就停止重连。
+let lastEnterAt = 0; // 最近一次成功进入游戏的时间（顶号防护用）
+let lastCharId = 0;  // 最近进入的角色（自动重连直接进它，不用再猜）
+
+function savedPassMd5(): string {
+  try { return localStorage.getItem("sa-pass") ?? ""; } catch { return ""; }
+}
+
+function autoReconnect(reason: string): boolean {
+  const account = ((): string => { try { return localStorage.getItem("sa-account") ?? ""; } catch { return ""; } })();
+  const passMd5 = savedPassMd5();
+  // 没记住密码、从没进过游戏（连角色都没选过）、刚进游戏就被踢（顶号）、或已经在重连：都回登录画面走老路
+  if (!account || !passMd5 || app.lineId < 0 || lastEnterAt === 0 || app.reconnecting ||
+      Date.now() - lastEnterAt < 15000) {
+    return false;
+  }
+  app.reconnectAbort = false; // 上一轮的手动打断不延续到这一轮
+  const charId = field?.self?.id ?? lastCharId; // field 已清空，退回上次进的角色
+  app.reconnecting = true;
+  app.go(new LoginScreen(app));
+  (async () => {
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline && !app.reconnectAbort) {
+      try {
+        app.disconnect(); // 上一轮没关干净的连接（connect 失败时 new Connection 已是新的，这里只是兜底）
+        const net = await app.connect();
+        net.send({ t: "Login", account, password: passMd5 });
+        const r = await net.once("AuthResult");
+        if (!r.ok) throw new Error(r.message || "登录失败");
+        const list = await net.once("ServerList");
+        app.groups = list.groups;
+        const line = app.groups.flatMap((g) => g.lines).find((l) => l.id === app.lineId) ?? app.groups[0]?.lines[0];
+        if (!line) throw new Error("找不到线路");
+        net.send({ t: "SelectLine", id: line.id });
+        const sel = await net.once("LineSelected");
+        app.lineName = sel.name;
+        app.lineId = line.id;
+        net.send({ t: "CharList" });
+        const cl = await net.once("CharListResult");
+        app.chars = cl.chars;
+        app.maxChars = cl.maxChars;
+        const target = cl.chars.find((x) => x.id === charId) ?? cl.chars[0];
+        if (!target) throw new Error("角色不存在");
+        lastEnterAt = Date.now();
+        app.enterGame(target.id); // 发 CharEnter；上线与否由 Self / EnterFloor 正常流程接手
+        await net.once("Self", 10000); // 没等到 Self = 没进世界，算这轮失败
+        app.reconnecting = false;
+        return; // 成功：画面已由 enterGame 切到地图
+      } catch (e) {
+        // 这轮失败（连接拒绝、登录拒绝、超时）：2 秒后再试
+        app.disconnect();
+        await new Promise((res) => setTimeout(res, 2000));
+      }
+    }
+    // 90 秒没成功（或被手动登录打断）：回到登录画面
+    app.reconnecting = false;
+    if (!app.reconnectAbort) {
+      app.go(new LoginScreen(app));
+      app.message("自动重连没有成功，请重新登录。");
+    }
+  })();
+  return true;
+}
+
 const app: App = {
   ui, canvas, net: null,
-  groups: [] as ServerGroup[], lineName: "", chars: [] as CharSummary[], maxChars: 2,
+  groups: [] as ServerGroup[], lineName: "", lineId: -1, chars: [] as CharSummary[], maxChars: 2,
   async connect() {
     if (app.net) return app.net;
     const c = new Connection(WS_URL);
@@ -253,6 +335,7 @@ const app: App = {
       app.net = null;
       field = null;
       battle = null;
+      if (autoReconnect(reason)) return;
       app.go(new LoginScreen(app));
       app.message(`与服务器的连接中断：${reason}`);
       reloadIfStale();
@@ -271,7 +354,8 @@ const app: App = {
     c.on("GmMenu", (m) => { gmItems = m.items; if (screen instanceof FieldScreen) screen.setGmMenu(m.items); });
     c.on("AccountInfo", (m) => { if (screen instanceof FieldScreen) screen.menus.setAccountInfo(m); });
     c.on("AccountResult", (m) => { chat(m.message, m.ok ? FONT.GREEN : FONT.RED); if (screen instanceof FieldScreen) screen.menus.accountResult(m.ok); });
-    c.on("QuestLog", (m) => { questLog = m.quests ?? []; questAvail = m.available ?? []; if (screen instanceof FieldScreen) screen.setQuests(questLog); });
+    c.on("QuestLog", (m) => { questLog = m.quests ?? []; questAvail = m.available ?? []; questNpcs = m.npcs ?? []; if (screen instanceof FieldScreen) screen.setQuests(questLog); });
+    c.on("WarpRoute", (m) => autoTask.setRoute(m.ok, m.steps ?? []));
     c.on("GmList", (m) => { if (screen instanceof FieldScreen) screen.gmList(m.kind, m.entries); });
     c.on("GmDetail", (m) => { if (screen instanceof FieldScreen) screen.gmDetail(m); });
 
@@ -288,6 +372,7 @@ const app: App = {
     c.on("FamilyStatus", (m) => { familyStatus = m; const w = familyWnd(); if (w) w.status = m; });
     c.on("Status", (m) => { selfStatus = m; });
     c.on("Inventory", (m) => { inventory = m; if (screen instanceof FieldScreen) screen.setInventory(m); });
+    c.on("PointInfo", (m) => { points = m.points; }); // 账号积分（同账号的角色共用）
     c.on("Pets", (m) => { pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
     c.on("PetSkillResult", (m) => { if (screen instanceof FieldScreen) screen.menus.items.mixResult(m.ok); });
     c.on("Flags", (m) => { etcFlag = m.flags; });
@@ -323,10 +408,21 @@ const app: App = {
     c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });
     c.on("BattleJoin", (m) => battle?.join(m));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
-    c.on("BattleStart", (m) => {
-      if (!(screen instanceof FieldScreen) || !field) return;
+    // 原地遇敌（或上一场还没退场）时新一场的 BattleStart 会在上一场战斗画面还没切回地图时到达；
+    // 这时直接丢掉它，客户端就永远收不到那一场的 BattleEnd（人已在地图上，头顶 VS 残留，要等服务器
+    // 超时把人请出战斗才能遇敌）。先记下来，等 finish 把画面切回 FieldScreen 后立即开打。
+    let pendingBattleStart: S2CBattleStart | null = null;
+    let pendingTurn: S2CBattleTurn | null = null; // 被偷袭的开局 BattleStart 后面紧跟着第一回合的 BattleTurn（服务端直接结算）；
+                                                  // 暂存期间 BattleTurn 先到的话记下来，startBattle 开完画面补播（不然第一回合被丢、
+                                                  // turns 永远停在 0，被偷袭时菜单开不了、自动战斗卡住）
+    const startBattle = (m: S2CBattleStart) => {
+      if (!(screen instanceof FieldScreen) || !field) {
+        pendingBattleStart = m;
+        return;
+      }
       const back = screen;
       field.target = null;
+      back.autoTaskPause?.(); // 自动任务：战斗开始记下在找谁，打完接着走（不然寻路被打断后就站住不动了）
       // 快速战斗：留在地图画面、音乐不换，BattleScreen 只在背后跑（quickFrame）
       const quick = settings.quickBattle && !m.watch && !m.pvp; // 观战一定看画面；玩家决斗（PK）也一定看画面，不走快速战斗
       // 遇敌：SE 215，地图音乐马上停（不淡出），记下来打完再从头播；环境音停掉
@@ -347,8 +443,15 @@ const app: App = {
         inventory: () => inventory,
         chat,
         auto: () => settings.autoBattle || quick,
+        autoSetting: () => settings.autoBattle,
+        toggleAuto: () => { // 战斗画面里 screen 不是 FieldScreen（menusOf() 为 null）：直接改设置再说提示
+            settings.autoBattle = !settings.autoBattle;
+            chat(settings.autoBattle ? "开启自动攻击模式！" : "关闭自动攻击模式！", FONT.RED);
+        },
         quick: () => quick,
     names: () => settings.names,
+        autoEncount: () => back.autoEncount(),
+        setAutoEncount: (on) => { if (on !== back.autoEncount()) back.setAutoEncount(on); },
         aiSettings: () => loadAi(selfStatus?.name ?? ""),
         aiMemory: () => aiMemory(selfStatus?.name ?? ""),
         myAtk: () => selfStatus?.atk ?? 10,
@@ -365,16 +468,31 @@ const app: App = {
           if (!quick) app.go(back);
           if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
           else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
+          // 上一场退场时到达的新一场 BattleStart（原地遇敌太快）：现在回到了地图，立即开打
+          if (pendingBattleStart && screen instanceof FieldScreen) {
+            const m = pendingBattleStart;
+            pendingBattleStart = null;
+            startBattle(m); // 补播暂存期间到达的第一回合（被偷袭的开局）：startBattle 内部给新战斗对象
+          }
         },
       }, m);
       const b = battle;
+      if (pendingTurn) { // 补播暂存期间到达的第一回合（被偷袭的开局）：必须给刚创建的新战斗对象，给旧的等于又丢了
+        const t = pendingTurn;
+        pendingTurn = null;
+        b.onTurn(t);
+      }
       // 戰鬥畫面物件註冊 leave 鉤子，保證在任何情境下切換離開戰鬥畫面皆會重置戰鬥狀態。
       if (!quick) app.go({
         frame: (now) => { if (field) updatePalette(now, field.palette); b.frame(now); },
         leave: () => { if (battle === b) battle = null; },
       });
+    };
+    c.on("BattleStart", startBattle);
+    c.on("BattleTurn", (m) => {
+      if (pendingBattleStart) pendingTurn = m; // 还没开打的战斗（暂存的 BattleStart）：先记下，startBattle 后补播
+      battle?.onTurn(m);
     });
-    c.on("BattleTurn", (m) => battle?.onTurn(m));
     c.on("BattleEnd", (m) => {
       const pvp = battle?.pvp ?? false;
       battle?.onEnd(m);
@@ -420,6 +538,8 @@ const app: App = {
   confirm(text, then) { modal = { kind: "yesno", text, then }; },
   enterGame(id) {
     if (!app.net) return;
+    lastEnterAt = Date.now(); // 自动重连的顶号防护：刚进游戏就断线不再自动重连（重连上去会被对端顶掉，互踢循环）
+    lastCharId = id;
     field = new Field(assets, app.net);
     field.hideOthers = settings.hideOthers;
     field.showNames = settings.names;
@@ -443,6 +563,7 @@ let pets: S2CPets | null = null; // 宠物栏（原版 pet[5] 与 pc.battlePetNo
 // 组队（原版 party[5] 与 partyModeFlag）：0 是队长，空位是 null；etcFlag 是 FS 开关
 const party: (PartyMember | null)[] = [null, null, null, null, null];
 let etcFlag = 0;
+let points = 0; // 账号积分（积分商城显示用，PointInfo）
 let mailLamp = false; // 有没看过的邮件（CG_FIELD_MAIL_LAMP 闪）
 let mailPetNo = -1;   // 邮件宠物（pc.mailPetNo，只在客户端）
 let pendingDuel: { delta: number; dp: number } | null = null; // RD：决斗打完要显示的 DP
@@ -451,6 +572,25 @@ let familyStatus: S2CFamilyStatus | null = null; // F 状态（家族、职位�
 let gmItems: GmItem[] = []; // GM 指令选单（不是 GM 时是空的）
 let questLog: QuestEntry[] = []; // 任务日志（QuestLog，上线与旗标变动时服务端送）
 let questAvail: QuestEntry[] = []; // 可以接的任务（QuestLog.available）
+let questNpcs: { name: string; floor: number }[] = []; // 任务 NPC 名字 → 楼层号（QuestLog.npcs，自动任务导航用）
+// 自动任务（autotask.ts）：FieldScreen 建立时把 field 接上
+const autoTaskHost: import("./autotask.ts").AutoTaskHost = {
+  field: null,
+  chat: (t, c) => chat(t, c),
+  send: (m) => app.net?.send(m as never),
+  modal: () => modal?.kind === "npc" ? modal.win : null,
+  battle: () => battle !== null,
+  quests: () => questLog,
+  available: () => questAvail,
+  questNpcs: () => questNpcs,
+  questsOpen: () => (screen instanceof FieldScreen ? screen.menus.quests.open : false),
+  autoOn: () => autoTask.on,
+  autoQuestId: () => autoTask.questId,
+  autoToggle: (q) => autoTask.toggle(q),
+};
+const autoTask = new AutoTask(autoTaskHost);
+// 战斗开始时由 startBattle 调：自动任务记下正在找的目标，打完接着走
+(autoTaskHost as Record<string, unknown>).pauseForBattle = () => autoTask.pauseForBattle();
 // 智能战斗学到的伤害：每个角色一份（换角色时换）
 let aiMem: AiMemory | null = null;
 function aiMemory(name: string): AiMemory {
@@ -547,7 +687,7 @@ class FieldScreen implements Screen {
   private moveMode = false; // 原版 MOUSE_CURSOR_MODE_MOVE
   private moveTick = 0;
   private turnAt = 0;
-  private menus = new Menus(ui, {
+  menus = new Menus(ui, {
     get status() { return selfStatus; },
     party: () => party,
     selfId: () => field?.self?.id ?? -1,
@@ -569,6 +709,7 @@ class FieldScreen implements Screen {
     chat,
     returnHome: () => app.net?.send({ t: "ReturnHome" }),
     statUp: (stat) => app.net?.send({ t: "StatUp", stat }),
+    attrReset: (earth, water, fire, wind) => app.net?.send({ t: "AttrReset", earth, water, fire, wind }),
     itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
     itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
     magicUse: (slot, target) => { audio.se(100); app.net?.send({ t: "MagicUse", slot, target }); },
@@ -597,39 +738,41 @@ class FieldScreen implements Screen {
     esc: () => keyPressed.has("Escape"),
     currentBgm: () => audio.currentBgm,
     uiSe,
-    autoEncount: () => this.enc !== null,
-    setAutoEncount: (on) => {
-      const s = field?.self;
-      this.enc = on && s && field ? { floor: field.floor, x: s.x, y: s.y, dir: (s.dir + 4) & 7, target: null } : null;
-      chat(this.enc ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
-    },
+    autoEncount: () => this.autoEncount(),
+    setAutoEncount: (on) => this.setAutoEncount(on),
     gmSend: (text) => app.net?.send({ t: "GmCommand", text }),
+    warpTo: (target) => app.net?.send({ t: "WarpPanel", target }),
+    mallBuy: (item) => app.net?.send({ t: "MallBuy", item, count: 1 }),
+    confirm: (text, then) => app.confirm(text, then),
+    modalOpen: () => modalOpen(),
+    points: () => points,
+    shopIcon: () => gem.shopIcon(),
+    giftIcon: () => gem.giftIcon(),
     gmList: (kind) => app.net?.send({ t: "GmListReq", kind }),
     gmDetail: (kind, id) => app.net?.send({ t: "GmDetailReq", kind, id }),
     questReq: () => app.net?.send({ t: "QuestReq" }),
+    questTake: (id) => app.net?.send({ t: "QuestTake", id }),
+    autoOn: () => autoTask.on,
+    autoQuestId: () => autoTask.questId,
+    autoToggle: (q) => autoTask.toggle(q),
     place: () => [field?.floor ?? -1, field?.self?.x ?? 0, field?.self?.y ?? 0],
   });
   private seenSavedAt = 0;
   // 自动遇敌（额外新功能，像外挂的"原地遇敌"）：开启时站的格子与旁边一格之间来回走；target 是这次自己设的目的地
-  private enc: { floor: number; x: number; y: number; dir: number; target: [number, number] | null } | null = null;
+  // 自动遇敌（额外新功能，恶魔宝石）：开着时人在服务端有 stay 标记，站定不动每 5 秒也触发战斗；
+  // 走一步、换地图服务端会自动取消（客户端 back 函数里同步回来）
+  private enc = false;
+  autoEncount(): boolean { return this.enc; } // 战斗画面右下角恶魔宝石的状态
+  /** 开关自动遇敌（恶魔宝石、AI 设定窗口、战斗画面共用）：发给服务端，聊天栏提示 */
+  setAutoEncount(on: boolean) {
+    if (!field?.self) return;
+    this.enc = on;
+    app.net?.send({ t: "SetStayEncount", on });
+    chat(on ? "开始自动遇敌！" : "停止自动遇敌！", FONT.RED);
+  }
 
   /** 自动遇敌的一帧：站定、没有战斗与窗口时，下一步走到另一格；被手动移动、换地图、耐久力太低就停 */
-  private encountFrame(f: Field, now: number) {
-    const e = this.enc, s = f.self;
-    if (!e || !s) return;
-    const stop = (why: string) => { this.enc = null; chat(`自动遇敌停止：${why}`, FONT.RED); };
-    if (f.floor !== e.floor) return stop("换了地图");
-    if (f.wantDir >= 0 || (f.target !== null && f.target !== e.target)) return stop("手动移动");
-    if (battle || modal || this.input || f.follower || s.moving(now) || f.target !== null) return;
-    if (selfStatus && selfStatus.maxHp > 0 && selfStatus.hp * 5 < selfStatus.maxHp) return stop("耐久力太低");
-    if (s.x !== e.x || s.y !== e.y) { e.target = [e.x, e.y]; f.target = e.target; return; }
-    // 先试上次的方向，再按顺序找旁边一格能走、不是传送点的
-    for (let k = 0; k < 8; k++) {
-      const d = (e.dir + k) & 7, nx = e.x + MOVE[d][0], ny = e.y + MOVE[d][1];
-      if (f.plainWalkable(nx, ny)) { e.dir = d; e.target = [nx, ny]; f.target = e.target; return; }
-    }
-    stop("旁边没有可以走的格子");
-  }
+  // 自动遇敌交给服务端的 stay 标记（CHAR_BattleStayLoop），客户端不再自己走格子引怪
 
   leave() { this.input?.remove(); this.input = null; this.menus.leave(); }
 
@@ -694,6 +837,8 @@ class FieldScreen implements Screen {
   gmDetail(m: S2CGmDetail) { this.menus.gm.setDetail(m); }
 
   enter() {
+    field.onWalk = () => { if (this.enc) { this.enc = false; chat("自动遇敌停止：走动了。", FONT.RED); } }; // 走一步服务端取消 stay，宝石灯同步灭
+    autoTaskHost.field = field; // 自动任务用的 field（换角色重进时刷新）
     this.menus.items.inv = inventory; if (pets) this.menus.setPets(pets);
     this.menus.mail.load(selfStatus?.name ?? ""); if (addressBook.length) this.menus.mail.setBook(addressBook);
     if (familyStatus) this.menus.family.status = familyStatus;
@@ -774,10 +919,12 @@ class FieldScreen implements Screen {
     if (keyPressed.has("Ctrl+r") && !modal && !this.input && lastTell) this.openChatInput(`/tell ${lastTell} `);
     f.locked = this.menus.vendor.open || !!f.self?.vendor; // 摆着摊 / 看着摊位不能走（iOnStreetVendor）
     f.wantDir = this.input || battle ? -1 : keyDir(); // 快速战斗中留在地图画面，但不能走
-    this.encountFrame(f, now);
+    // 自动遇敌是服务端的 stay 标记，客户端这边不用每帧做事
 
     // 鼠标操作（原版 map.cpp moveProc / drawGrid / turnAround）
-    const onField = mouse.x >= 0 && !modal && !ui.overUi() && f.self !== null && !battle;
+    // 宽屏时场景向两端加宽（界面座标最多 −400..1200），左侧延伸区是负座标：mouse.x 只要求不是"鼠标不在画布上"
+    // 的 −1（sceneW/2 是场景实际覆盖的左边界，mouse.x 不会小于它），点击照样换算成格子走路
+    const onField = mouse.x >= -renderer.sceneW / 2 + 100 && !modal && !ui.overUi() && f.self !== null && !battle;
     const grid = onField ? f.screenToGrid(mouse.x, mouse.y, 400, 324) : null;
     // 按住左键 1 秒（MOVE_MODE_CHANGE_TIME）进入跟随模式：每 250ms 朝光标所在格重新走，再点一下退出
     if (mouse.down && onField && now - mouse.downAt >= 1000) this.moveMode = true;
@@ -831,7 +978,7 @@ class FieldScreen implements Screen {
     f.update(now);
     updatePalette(now, f.palette);
     const labels: Label[] = [];
-    ui.quads.push(...f.build(now, 800, 600, labels));
+    ui.quads.push(...f.build(now, renderer.sceneW, 600, labels));
     // 格子光标（CG_GRID_CURSOR，DISP_PRIO_GRID：画在地图和角色之上）；跟随模式下不显示
     if (grid && !this.moveMode) { const [gx, gy] = f.gridToScreen(grid[0], grid[1], now, 400, 324); ui.image(CG.GRID_CURSOR, gx, gy); }
     // 名字的范围（画在 (x, y − 14) 置中）碰到窗口就不画，免得一半压在窗口边上
@@ -852,11 +999,29 @@ class FieldScreen implements Screen {
       } else ui.texts.push({ x: l.x, y: l.y - 14, text: l.text, color: l.color, align: "center" });
     }
     // 聊天栏：左下角最近几行（行数在系统 → 聊天设定里调）
-    const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 && !this.chatWnd ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 完整记录开着时不画（会叠在一起）
+    const end = chatLog.length - chatScroll, lines = settings.chatLines > 0 ? chatLog.slice(Math.max(0, end - settings.chatLines), end) : []; // 聊天记录窗口开着时左下角照常显示（窗口在上方，不叠）
     lines.forEach((l, i) => ui.text(8, 548 - (lines.length - i) * 17, l.text, l.color));
-    // 完整的聊天记录（额外新功能）：翻页钮上面的钮打开，列出最近 200 行
-    if (chatLog.length > 0 && !this.chatWnd && ui.textButton(778, 473, "◆", FONT.YELLOW, "chat-all")) { this.chatWnd = true; this.chatWndScroll = 0; }
-    if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录（最近 200 行）。";
+    // 完整的聊天记录（额外新功能）：皇后写的信图标钮打开，列出最近 200 行；打开后顺便把输入行也带出来
+    if (chatLog.length > 0 && !this.chatWnd && gem.chatFrame(ui, 778, 473, "chat-all")) {
+      this.chatWnd = true; this.chatWndScroll = 0;
+      if (!this.input) this.openChatInput();
+    }
+    // 右下角的恶魔宝石（额外新功能）：灰色 = 自动遇敌关、亮起 = 开，点一下切换
+    if (gem.frame(ui, GEM_POS[0], GEM_POS[1], this.enc, "gem-enc") && !battle) this.setAutoEncount(!this.enc);
+    if (ui.hovered("gem-enc")) ui.bottomLine = this.enc ? "自动遇敌开着，点这里停止。" : "自动遇敌（恶魔宝石）：点这里开始原地遇敌。";
+    // 强力伴侣（额外新功能）：恶魔宝石上方，点一下召唤 / 收回自己的复制体（人物与出战宠物各 70% 能力值，自动参战）
+    if (gem.partnerFrame(ui, PARTNER_POS[0], PARTNER_POS[1], "gem-partner")) app.net?.send({ t: "ClonePartner" });
+    if (ui.hovered("gem-partner")) ui.bottomLine = "强力伴侣：点这里召唤 / 收回自己的复制体（人物与出战宠物 70% 能力值，战斗中自动攻击）。";
+    // 自动战斗（额外新功能）：恶魔宝石与强力伴侣中间，彩色 = 开、灰色 = 关，点一下切换并聊天提示
+    if (gem.autoFrame(ui, AUTO_POS[0], AUTO_POS[1], settings.autoBattle, "gem-auto")) this.menus.toggleAuto();
+    if (ui.hovered("gem-auto")) ui.bottomLine = settings.autoBattle ? "自动战斗开着，点这里关闭。" : "自动攻击模式（自动战斗）：点这里开启。";
+    // 羽毛传送（额外新功能）：强力伴侣上方，点一下打开传送面板（练级 / 村庄两页的传送链接）
+    if (gem.featherFrame(ui, FEATHER_POS[0], FEATHER_POS[1], "gem-feather")) this.menus.warp.open = !this.menus.warp.open;
+    if (ui.hovered("gem-feather")) ui.bottomLine = "精灵的羽毛：点这里打开传送面板（练级点与常用村庄）。";
+    // 商城（额外新功能）：羽毛传送上方，点一下打开商城窗口（石币商城 / 积分商城两页）
+    if (gem.shopFrame(ui, SHOP_POS[0], SHOP_POS[1], "gem-shop")) this.menus.mall.toggle();
+    if (ui.hovered("gem-shop")) ui.bottomLine = "商城：点这里打开石币商城与积分商城。";
+    if (ui.hovered("chat-all")) ui.bottomLine = "打开完整的聊天记录和聊天输入框。";
     // 聊天信息上拉 / 下拉 / 恢复（menu.cpp _SA_LIAOTIAN_ 的三个钮在 (785, 505 / 530 / 555)；原版的图 55260.. 不在资源里，用文字）
     if (settings.chatLines > 0 && chatLog.length > settings.chatLines) {
       if (ui.textButton(778, 498, "▲", FONT.WHITE, "chat-up") && chatScroll < chatLog.length - settings.chatLines) chatScroll++;
@@ -867,11 +1032,14 @@ class FieldScreen implements Screen {
       if (ui.hovered("chat-reset")) ui.bottomLine = "聊天信息正常显示";
     }
     if (this.input) {
-      ui.box(4, 550, 680, 574, "rgba(0,0,0,0.55)", true);
+      ui.box(4, 550, 724, 574, "rgba(0,0,0,0.55)", true);
       // 频道：附近 → 队伍（组队时，CHAT_MODE）→ 家族（有家族时，TalkMode 3 的 /FM）→ 世界
       const inFamily = (familyStatus?.index ?? 0) > 0;
       if (ui.textButton(8, 554, { near: "[附近]", party: "[队伍]", family: "[家族]", world: "[世界]", allserv: "[星球]" }[this.channel], FONT.YELLOW, "chan")) this.cycleChannel();
       if (this.channel === "party" && !partyActive() || this.channel === "family" && !inFamily) this.channel = "near";
+      // 发送对话（额外新功能）：输入行右边的发送按钮，点了和按 Enter 一样发出去，但输入框不关（连续说话）
+      if (ui.textButton(684, 554, "发送", FONT.YELLOW, "chat-send")) this.sendChat(true);
+      if (ui.hovered("chat-send")) ui.bottomLine = "发送对话（和按 Enter 一样）。";
     }
     // 右上角：楼层名与坐标（原版的小地图位置）
     const s = f.self;
@@ -921,11 +1089,16 @@ class FieldScreen implements Screen {
     chat,
   });
 
-  private sendChat() {
+  private sendChat(keep = false) {
     const text = this.input?.value.trim();
     if (text) {
       if (chatHistory[chatHistory.length - 1] !== text && !/^\[.*\]$/.test(text)) { chatHistory.push(text); while (chatHistory.length > 64) chatHistory.shift(); }
       app.net?.send({ t: "Chat", channel: this.channel, text, color: settings.chatColor, area: settings.voice });
+    }
+    if (keep) { // 发送按钮：发完留在原地，清空内容继续打字
+      if (this.input) this.input.el.value = "";
+      setTimeout(() => this.input?.focus(), 0); // 点画布会抢走焦点，拿回来
+      return;
     }
     this.input?.remove();
     this.input = null;
@@ -952,6 +1125,7 @@ function frame(now: number) {
     console.error(e); // 一帧出错不能让整个渲染循环停掉
   }
   drawModal();
+  autoTask.tick(now); // 自动任务：在模态窗口画完之后推进（能看到刚弹的 NPC 窗口）
   // 开关窗口的声音（202 / 203），这一帧没有别的界面音效时，点到按钮放 217
   const open = (modal ? 1 : 0) + (screen instanceof FieldScreen ? screen.openCount() : 0);
   // 关窗口的声音（203）延后一点再放：回上一页、NPC 换页是"关一个、马上开一个"，那种只放开窗口的 202，不要两声一起响
@@ -965,7 +1139,7 @@ function frame(now: number) {
   fitView(canvas);
   renderer.draw(ui.quads, [0, 0, 0]);
   fitOverlay(overlay, ctx2d);
-  ctx2d.clearRect(0, 0, 800, 600);
+  clearOverlay(overlay, ctx2d);
   drawOverlay(ctx2d, ui);
   InputBox.layoutAll();
   keyPressed.clear();
@@ -989,7 +1163,7 @@ function debugText(now: number): string {
 /** 进登录画面前的加载画面：先读资源索引，再把界面用的核心图集页传进显存（画在 2D 覆盖层上，进度 0..1） */
 function drawLoading(text: string, p: number) {
   fitOverlay(overlay, ctx2d);
-  ctx2d.clearRect(0, 0, 800, 600);
+  clearOverlay(overlay, ctx2d);
   ctx2d.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
   ctx2d.textAlign = "center";
   ctx2d.textBaseline = "top";
@@ -1020,6 +1194,7 @@ function drawLoading(text: string, p: number) {
   }
   app.go(new LoginScreen(app));
   requestAnimationFrame(frame);
+  gem.init(assets); // 右下角的恶魔宝石（自动遇敌开关，地图与战斗画面都显示）
   // 原版鼠标光标（CG_MOUSE_CURSOR，原版画在鼠标点 +16,+16 处）。做成 CSS 光标由系统绘制，不随帧率卡顿
   const cur = await assets.imageCanvas(CG.MOUSE_CURSOR);
   if (cur) {
