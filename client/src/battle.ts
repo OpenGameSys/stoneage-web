@@ -881,7 +881,11 @@ export class BattleScreen {
       });
       if (g) steps.push(this.moveStep(g, () => [g.homeX, g.homeY], 200));
     }
-    steps.push(this.walkStep(a, () => [a.homeX, a.homeY]));
+    const walkHome = this.walkStep(a, () => [a.homeX, a.homeY]);
+    // Let the reflected KO finish before the queue advances. Quick battle doesn't run frame motion.
+    steps.push(first.result === "reflect" && (first.actorRideHp > 0 || first.actorFall)
+      ? (now) => a.dead ? this.quick || (!a.motion && a.idle(this.host.assets, now)) : walkHome(now)
+      : walkHome);
     steps.push(this.waitStep(1, () => { a.dir = a.homeDir(); }));
     return steps;
   }
@@ -1060,6 +1064,7 @@ export class BattleScreen {
         sfx(hitSe, a.x);
         this.hitMark(a, now, false, false);
         this.popup(a, now, { text: String(e.damage), color: FONT.RED });
+        if (e.actorRideHp > 0 || e.actorFall) this.applyMountHit(a, e.actorPetDamage, e.actorRideHp, e.actorFall, now);
         a.play(ANIM.DAMAGE, now);
         a.shakeUntil = now + 32 * FRAME;
         if (e.actorHp <= 0) { a.dead = true; a.status = 0; a.dying = true; a.deadAt = 0; this.knockback(a, t, now, true, true); }
@@ -1091,20 +1096,22 @@ export class BattleScreen {
       if (a.multiHit) { t.hitHpStart = 0; }
       t.hp = e.hp; t.status = e.status;
     }
-    if (t.f.rideMaxHp > 0 && t.rideHp > 0) {
-      // BATTLE_DamageSub：骑宠分到的伤害（BH 的 p），骑宠 HP 到 0 就落马，换回人的形象
-      if (e.petDamage > 0) this.popup(t, now, { text: String(e.petDamage), color: FONT.RED, dy: 25 });
-      t.rideHp = e.rideHp;
-      if (e.fall) {
-        t.rideHp = 0;
-        t.f.sprite = t.f.fallSprite;
-        if (t.f.slot === this.me) this.host.chat("你的座骑受伤过重，已退出战斗。", FONT.YELLOW);
-      }
-    }
+    this.applyMountHit(t, e.petDamage, e.rideHp, e.fall, now);
     if (e.actorHp > a.hp) this.popup(a, now, { text: String(e.actorHp - a.hp), color: FONT.GREEN });
     a.hp = e.actorHp;
     // 击飞与倒地：多段攻击留到最后一段（否则第一下就把人打飞、后面全是空动作）
     if (!a.multiHit) this.hitFinish(e, t, a, now);
+  }
+
+  private applyMountHit(rider: Fighter, damage: number, hp: number, fall: boolean, now: number) {
+    if (rider.f.rideMaxHp <= 0 || rider.rideHp <= 0) return;
+    // BATTLE_DamageSub：骑宠分到的伤害（BH 的 p），骑宠 HP 到 0 就落马，换回人的形象
+    if (damage > 0) this.popup(rider, now, { text: String(damage), color: FONT.RED, dy: 25 });
+    rider.rideHp = fall ? 0 : hp;
+    if (fall) {
+      rider.f.sprite = rider.f.fallSprite;
+      if (rider.f.slot === this.me) this.host.chat("你的座骑受伤过重，已退出战斗。", FONT.YELLOW);
+    }
   }
 
   /** 一击的收尾：击飞（flyMode）或倒地。多段攻击由最后一段调，前面的段只做受伤演出 */

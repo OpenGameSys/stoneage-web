@@ -250,6 +250,7 @@ func (b *Battle) magicRessurect(f *Fighter, c Command, ev *[]Event) {
 			hp = min(t.MaxHP, max(1, int(b.rand(float64(p)*0.9, float64(p)*1.1))))
 		}
 		t.HP, t.status, t.KilledBy = hp, [stCount]int{}, -1
+		t.comboCredits = nil
 		if t.Pet {
 			t.AIDelta += aiFixPetRessurect
 		}

@@ -16,9 +16,10 @@
 package battle
 
 import (
+	"cmp"
 	"math"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -95,8 +96,13 @@ type Fighter struct {
 	Captured bool
 	// KilledBy 是打倒这个人的位置（-1 为还没倒下），经验给打倒它的人（BATTLE_AddExp 的 pBidList）；
 	// KilledRide 表示打倒的人那时骑着宠物（骑宠分到 6 成经验）
-	KilledBy   int
-	KilledRide bool
+	KilledBy     int
+	KilledRide   bool
+	comboCredits []comboCredit // 合击打倒时的资格，独立于尾刀位置
+
+	// RosterPet identifies the pet across deployments for combo settlement only.
+	RosterPet *RosterPetIdentity `json:"-"`
+
 	// Ride 是玩家骑着的宠物（BATTLE_getRidePet）：不占位置，攻防速并进骑乘者，挨打时两边分摊伤害（ride.go）
 	Ride *Mount
 	// Mag 是魔法熟练度与抗魔（玩家与宠物，指向世界层的资料，战斗中直接改；敌人为 nil，按等级算）
@@ -295,6 +301,10 @@ type Event struct {
 	PetDamage int
 	RideHP    int
 	Fall      bool
+	// Mounted combo reflection affects the attacker, not the target above.
+	ActorPetDamage int
+	ActorRideHP    int
+	ActorFall      bool
 	// 咒术：目标身上的效果动画、施法者剩下的 MP
 	Effect  int
 	ActorMP int
@@ -302,6 +312,8 @@ type Event struct {
 	Shoot int
 	// Fly：这一下把目标击飞了（BENT_FLG_ULTIMATE）：1 累计伤害到了（ATT_AKO1）、2 一下就到（ATT_AKO2）；目标同时 Dead
 	Fly int
+	// FlightVictim 是被击飞的实际战斗成员；回合结算前其位置可能已换宠。不送给客户端。
+	FlightVictim *Fighter `json:"-"`
 	// Icon：攻击者头上的技能图示（oft.cpp 6448-6530 set_damage_num 编号）：1 破除防御、2 E啮齿、3..6 强化攻击（地水火风）、7..10 属性转换、11 狂狮怒吼、12 爆裂 / 自爆
 	Icon int
 	// 能力变化（Kind StatChange）
@@ -355,6 +367,7 @@ func (b *Battle) Add(f *Fighter) {
 	}
 	f.charge = -1
 	f.KilledBy = -1
+	f.comboCredits = nil
 	b.F[f.Slot] = f
 }
 
@@ -415,15 +428,24 @@ func (b *Battle) Surprise(luck int) int {
 	return 0
 }
 
+func (b *Battle) hasAlive(side int) bool {
+	for i := side * SideOffset; i < (side+1)*SideOffset; i++ {
+		if b.F[i].Alive() {
+			return true
+		}
+	}
+	return false
+}
+
 // Over 返回战斗是否结束及胜方（0 己方、1 敌方；双方都没人时视作己方没赢，返回 1）。
 func (b *Battle) Over() (bool, int) {
-	if len(b.alive(1)) == 0 {
-		if len(b.alive(0)) > 0 {
+	if !b.hasAlive(1) {
+		if b.hasAlive(0) {
 			return true, 0
 		}
 		return true, 1
 	}
-	if len(b.alive(0)) == 0 {
+	if !b.hasAlive(0) {
 		return true, 1
 	}
 	return false, -1
@@ -433,7 +455,8 @@ func (b *Battle) Over() (bool, int) {
 func (b *Battle) Resolve(cmds map[int]Command) []Event {
 	b.Turn++
 	b.guardian = map[int]int{}
-	all := map[int]Command{}
+	var actions [Slots]roundAction
+	order := actions[:0]
 	for i, f := range b.F {
 		if !f.Alive() {
 			continue
@@ -461,58 +484,21 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 		default:
 			c = b.enemyAI(f)
 		}
-		all[i] = b.setup(f, c)
+		order = append(order, roundAction{f: f, cmd: b.setup(f, c)})
 	}
-	// 行动顺序：(速度 + 20) − RAND(0, 10%)，大的先动
-	type ord struct {
-		slot, dex int
-		f         *Fighter // 下指令的人（换宠物后同一个位置换了人，新来的这回合不行动）
+	for i := range order {
+		o := &order[i]
+		o.dex = b.actionDex(o.f, o.cmd)
 	}
-	var order []ord
-	for i, c := range all {
-		w := b.F[i].rideQuick() + 20
-		dex := w - b.rand(0, w*0.1)
-		if c.Kind == UseItem {
-			dex += w * 0.15 // BATTLE_DexCalc：用道具比较快
+	slices.SortFunc(order, func(a, c roundAction) int {
+		if byDex := cmp.Compare(c.dex, a.dex); byDex != 0 {
+			return byDex
 		}
-		if c.Skill != nil {
-			switch c.Skill.Func {
-			case "PETSKILL_SpeedyAttack":
-				dex = w * 1.3 // BATTLE_DexCalc：疾速攻击固定 ×1.3（不扣随机）
-			case "PETSKILL_DamageToHp2":
-				dex = w * 1.2
-			}
-		}
-		order = append(order, ord{i, int(dex), b.F[i]})
-	}
-	sort.Slice(order, func(i, j int) bool {
-		if order[i].dex != order[j].dex {
-			return order[i].dex > order[j].dex
-		}
-		return order[i].slot < order[j].slot
+		return cmp.Compare(a.f.Slot, c.f.Slot)
 	})
 
-	var ev []Event
-	for _, o := range order {
-		f := b.F[o.slot]
-		if f != o.f || !f.Alive() {
-			continue
-		}
-		if done, _ := b.Over(); done {
-			break
-		}
-		c, ok := b.statusSeq(f, all[o.slot], &ev)
-		if !ok || !f.Alive() {
-			continue
-		}
-		if f.Pet && !(b.Turn == 1 && b.Surprised == 1-f.Side()) { // 偷袭成功的那一方第一回合不判定（BSIDE_FLG_SURPRISE）
-			if c, ok = b.loyalCheck(f, c, &ev); !ok {
-				continue
-			}
-		}
-		b.act(f, c, &ev)
-		b.afterAct(f, &ev)
-	}
+	b.markJointGroups(order)
+	ev := b.executeOrder(order)
 	b.tickMagicStatus()
 	// 战场属性的回合数：到了就回到无属性（"BV|15|0|"）
 	if b.fieldTurns > 0 {
@@ -527,7 +513,14 @@ func (b *Battle) Resolve(cmds map[int]Command) []Event {
 // statusSeq 是行动前的状态处理（battle.c）：不能动的改为无行动；各状态回合数 −1，到 0 解除；
 // 中毒扣血（不会扣死）；混乱时 80% 改成随机攻击任意一方的一个人。返回 false 表示这次不行动。
 func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
-	b.tickImprecate(f, ev)
+	return b.actionStatus(f, c, ev, false)
+}
+
+func (b *Battle) actionStatus(f *Fighter, c Command, ev *[]Event, jointFollower bool) (Command, bool) {
+	alive := f.Alive()
+	if alive {
+		b.tickImprecate(f, ev) // periodic recovery cannot revive a fallen follower
+	}
 	stunned := !f.canMove()
 	stunStatus := f.Status()
 	if f.dizzy > 0 {
@@ -548,7 +541,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		}
 		f.status[i]--
 		// 剧毒（battle.c）：回合数剩 1 以下或 HP 只剩 1 就阵亡（"身中剧毒未解而阵亡了!!"）
-		if i == StDeepPoison && (f.status[i] <= 1 || f.HP <= 1) {
+		if alive && i == StDeepPoison && (f.status[i] <= 1 || f.HP <= 1) {
 			f.status = [stCount]int{}
 			f.HP, f.charge = 0, -1
 			*ev = append(*ev, Event{Actor: f.Slot, Kind: Poison, Target: -1, HP: 0, Dead: true, Status: StNone, Guardian: -1, Skill: "剧毒"})
@@ -557,6 +550,9 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		if f.status[i] <= 0 {
 			*ev = append(*ev, Event{Actor: f.Slot, Kind: Cure, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
 			continue
+		}
+		if !alive {
+			continue // tick timers without applying effects to a fighter already down
 		}
 		switch i {
 		case StPoison, StDeepPoison:
@@ -574,6 +570,9 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 			}
 		case StConfusion:
 			if !stunned && b.randi(1, 100) <= 80 {
+				if f.com == jointCom {
+					f.com = Attack // confusion overwrites the starter's combo command
+				}
 				side, pos := b.randi(0, 1), b.randi(0, 9)
 				c = Command{Kind: Attack, Target: -1}
 				for k := 0; k < SideOffset; k++ {
@@ -588,6 +587,14 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 				}
 			}
 		}
+	}
+	// The legacy combo dispatcher checks follower mobility again after ticking
+	// statuses. Standalone actions still use mobility at the start of the tick.
+	if !alive {
+		return c, false
+	}
+	if jointFollower {
+		stunned = !f.canMove()
 	}
 	if stunned {
 		f.charge = -1
@@ -671,6 +678,7 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 }
 
 type attackOpts struct {
+	joint    bool // 合击单段保留光镜守，但延后普通伤害
 	name     string
 	hits     int     // 攻击次数（0 视为 1）
 	div      float64 // 每下伤害除以这个数（连续攻击、狂暴攻击）
@@ -802,11 +810,11 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if d.Pet && d.Slot-5 == a.Slot {
 		d.AIDelta += aiFixSekkan // 主人打自己的宠物
 	}
-	if b.duck(a, d, o.duckMod) {
+	if !o.joint && b.duck(a, d, o.duckMod) {
 		e.Result, e.HP, e.Status, e.ActorHP = Dodge, d.HP, d.Status(), a.HP
 		return e, cont
 	}
-	if !isCounter {
+	if !isCounter && !o.joint {
 		if g, ok := b.guardian[d.Slot]; ok {
 			gf := b.F[g]
 			if g != d.Slot && gf.Alive() && gf.canMove() && gf.status[StConfusion] <= 0 && gf != a {
@@ -870,6 +878,9 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			e.Result = AllGuard
 		}
 	}
+	if o.joint && dmg == 0 { // BATTLE_Combo：防御减伤后至少 1；光镜守仍可免伤
+		dmg, e.Result = 1, Normal
+	}
 	if o.dmgMod > 0 {
 		dmg = int(float64(dmg) * o.dmgMod)
 	}
@@ -904,7 +915,7 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	if o.mercy && dmg >= d.HP {
 		dmg = max(0, d.HP-1) // BATTLE_DamageSub 的 SHOWMERCY
 	}
-	if dmg > 0 && d.status[StSleep] > 0 {
+	if !o.joint && dmg > 0 && d.status[StSleep] > 0 {
 		d.status[StSleep] = 0 // BATTLE_DamageWakeUp：挨打就醒
 	}
 	if o.lightTake != "" && dmg > 0 {
@@ -923,7 +934,39 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 		return e, false
 	case dmg > 0 && d.Reflect > 0 && !a.throwing():
 		d.Reflect--
+		full := dmg // BATTLE_DamageSub checks the unsplit damage for the direct threshold.
+		if o.joint && a.riding() {
+			// BATTLE_Combo calls BATTLE_DamageSub for Mirror, which splits
+			// immediately on the attacker using the +1 rule, not the combo sum.
+			md := a.Ride.Def
+			totalDef := a.Def + md
+			rider := dmg/2 + 1 // 8.0 has no defined split when the defenses sum to zero
+			if totalDef != 0 {
+				rider = dmg*md/totalDef + 1 // signed integer division truncates toward zero
+			}
+			mount := dmg - rider + 1
+			e.ActorPetDamage, dmg = max(0, mount), rider
+			a.Ride.HP = min(a.Ride.MaxHP, max(0, a.Ride.HP-mount))
+			if a.Ride.HP == 0 {
+				a.Ride.Fell, e.ActorFall = true, true
+			}
+			e.ActorRideHP = a.rideHP()
+		}
 		a.HP -= dmg
+		if o.joint {
+			// BATTLE_DamageSub records only excess rider damage below zero HP.
+			// BATTLE_Combo discards its immediate flight return, not the accumulator update.
+			threshold := float64(a.MaxHP)*1.2 + 20
+			reset := float64(full) >= threshold
+			if !reset && a.HP < 0 {
+				a.ultimate -= a.HP
+				reset = float64(a.ultimate) >= threshold
+			}
+			if reset && a.Sprite != 101813 && a.Sprite != 101814 {
+				a.ultimate = 0
+			}
+			a.HP, dmg = min(a.HP, a.MaxHP), max(0, dmg)
+		}
 		if a.HP <= 0 {
 			a.HP, a.KilledBy = 0, d.Slot
 		}
@@ -932,6 +975,14 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	}
 	if dmg > 0 && b.OnHit != nil {
 		b.OnHit(a, d, dmg)
+	}
+	if o.joint {
+		if dmg > 0 {
+			d.status[StSleep] = 0
+		}
+		e.Damage, e.PetDamage = splitJointDamage(d, dmg)
+		e.HP, e.Status, e.ActorHP, e.RideHP = d.HP, d.Status(), a.HP, d.rideHP()
+		return e, false
 	}
 	explode := o.explode && dmg > 0 && d.Side() != a.Side()
 	if explode {
@@ -966,8 +1017,8 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 			e.Fly = 1
 		}
 		if e.Fly > 0 {
-			d.ultimate = 0
-			d.HP, d.Flown, e.Dead, cont = 0, true, true, false
+			b.markFlight(d, &e)
+			cont = false
 			d.KilledBy, d.KilledRide = a.Slot, a.riding()
 		}
 	}
@@ -984,6 +1035,18 @@ func (b *Battle) attackOnce(a, d *Fighter, o attackOpts, isCounter bool) (Event,
 	e.Damage, e.HP, e.Status, e.ActorHP = dmg, d.HP, d.Status(), a.HP
 	e.RideHP = d.rideHP()
 	return e, cont
+}
+
+// markFlight applies the in-round removal. The world layer settles penalties
+// and persistence later, but the owner's pet cannot act or join a combo now.
+func (b *Battle) markFlight(d *Fighter, e *Event) {
+	d.HP, d.ultimate, d.Flown = 0, 0, true
+	e.Dead, e.FlightVictim = true, d
+	if d.Player && d.Slot%SideOffset < 5 {
+		if p := b.F[d.Slot+5]; p != nil && p.Pet {
+			p.Escaped = true
+		}
+	}
 }
 
 // counter 是 BATTLE_Counter：x 反击 y。x 这回合必须是攻击或不防守战法；没击中就结束反击。
