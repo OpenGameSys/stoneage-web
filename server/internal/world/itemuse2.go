@@ -81,6 +81,8 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.useOtherEditBase(e, slot, def, pet)
 	case "ITEM_NewbieRideGift":
 		w.newbieRideGift(e, slot)
+	case "ITEM_NewbieGiftBox": // 额外新功能（新手礼盒，福利商店免费领）：打开给整套新手套装 + 回复药
+		w.newbieGiftBox(e, slot)
 	case "ITEM_useRenameItem":
 		w.renameList(e, slot, 0) // 先不用掉，改名成功才扣次数
 	case "ITEM_WaterWordStatus":
@@ -400,6 +402,34 @@ func (w *World) newbieRideGift(e *entity, slot int) {
 	w.useUp(e, slot)
 	w.petsChanged(e)
 	w.itemsChanged(e)
+}
+
+// newbieGiftBoxContents 是新手礼盒（ITEM_NewbieGiftBox，额外新功能）开出的道具：新手套装七件
+// （兜 / 铠 / 棍棒 / 盾 / 腰带 / 鞋 / 手套，ITEM_suitEquip 套装：穿齐每回合回 HP100 与恩惠 Lv3）加新手回复药 5 瓶。
+var newbieGiftBoxContents = []int{2997, 2994, 2998, 2999, 2995, 2996, 2993, 20628, 20628, 20628, 20628, 20628}
+
+// newbieGiftBox 打开新手礼盒：道具栏要放得下全部内容（装备不堆叠一件一格）才打开，一件不动。
+func (w *World) newbieGiftBox(e *entity, slot int) {
+	free := 0
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			free++
+		}
+	}
+	// 用掉礼盒腾出一格
+	need := len(newbieGiftBoxContents) - 1
+	if free < need {
+		w.sysMsg(e, fmt.Sprintf("道具栏空位不够%d格，请清理后再打开。", need), colorYellow)
+		return
+	}
+	e.inv[slot] = nil
+	for _, id := range newbieGiftBoxContents {
+		if gd := w.game.Items[id]; gd != nil {
+			w.addItem(e.inv, w.newItem(gd))
+		}
+	}
+	w.itemsChanged(e)
+	w.sysMsg(e, "打开了新手礼盒，获得新手装备一套与新手回复药×5！", colorYellow)
 }
 
 // useTransReset5 是五转石头（ITEM_TransReset5）：已经 5 转的人用后回到 1 级 0 经验，四项基本状态清 0，

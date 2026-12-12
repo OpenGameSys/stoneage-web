@@ -11,10 +11,11 @@ import (
 	"sa/server/internal/data"
 )
 
-// 窗口编号（避开已用的 560-563、420 段）
+// hxVerify 是确认窗（是 / 否）、hxSub 是组内选单
 const (
 	hxMain   = 571 // 主选单（select）
 	hxVerify = 572 // 确认窗（是 / 否）
+	hxSub    = 573 // 组内选单（select）
 )
 
 // hxRule 是一条兑换：收 wantID（道具号）×count，给 giveID 1 件。
@@ -58,6 +59,22 @@ var hxRules = []hxRule{
 	{20272, 2, 1897},  // 铜铠3×2 → 焰红之铠1（攻击分支）
 	{1897, 2, 1923},   // 焰红之铠1×2 → 焰红之铠2
 	{1923, 2, 1955},   // 焰红之铠2×2 → 焰红之铠3
+}
+
+// hxGroups 是主选单的分组：每组是 hxRules 里一段连续的条目。客户端 select 窗口一屏最多 10 行，
+// 30 条放不下，先选组再选具体条目。hxRules 的排法：兜 1..15（铜兜链 3 条 + 四色各 3 条）、
+// 铠 16..30（同样排法），每色一组正好 3 条（升 1 阶、2 阶、3 阶）。
+var hxGroups = []struct{ name string; lo, hi int }{
+	{"铜兜进阶（铜矿→1→2→3阶）", 1, 3},
+	{"苍绿之兜（防御向）", 4, 6},
+	{"湛蓝之兜（体力向）", 7, 9},
+	{"岚黄之兜（敏捷向）", 10, 12},
+	{"焰红之兜（攻击向）", 13, 15},
+	{"铜铠进阶（铜矿→1→2→3阶）", 16, 18},
+	{"苍绿之铠（防御向）", 19, 21},
+	{"湛蓝之铠（体力向）", 22, 24},
+	{"岚黄之铠（敏捷向）", 25, 27},
+	{"焰红之铠（攻击向）", 28, 30},
 }
 
 // hxBagCount 数道具栏（不含装备）里某道具号的件数（装备类不堆叠，一件一格）。
@@ -113,8 +130,7 @@ func (w *World) hxTakeID(p *entity, id, n int) bool {	for i := data.EquipSlots; 
 	return n == 0
 }
 
-// helmExTalk 是对话入口：8 条兑换全列出来（一屏放得下：每条一行，中间空行隔开正好 8 行选项+空行=17 行超了 →
-// 每条之间不空行，8 条 + 说明压在 10 行内）。玩家点一条弹确认窗。
+// helmExTalk 是对话入口：主选单 10 个分组（客户端 select 一屏 10 行），点分组进组内选单选具体兑换，再弹确认窗。
 func (w *World) helmExTalk(p, n *entity) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
 		return
@@ -123,22 +139,40 @@ func (w *World) helmExTalk(p, n *entity) {
 	w.helmExShow(p, n)
 }
 
-// helmExShow 发主选单：每行「材料×个数 → 兜名 (有x/n)」。文案首行 0 = 全部行都可点选。
+// helmExShow 发主选单：10 个分组（兜 / 铠各 5 组），玩家身上有哪条材料就显示哪条。
+// 文案首行 0 = 全部行都可点选。点分组进组内选单。
 func (w *World) helmExShow(p, n *entity) {
 	var sb strings.Builder
 	sb.WriteString("0\n")
-	for i, r := range hxRules {
-		g := w.game.Items[r.giveID]
-		m := w.game.Items[r.wantID]
-		if g == nil || m == nil {
-			continue
-		}
-		fmt.Fprintf(&sb, "%s×%d → %s (有%d/%d)", m.Name, r.count, g.Name, w.hxBagCount(p, r.wantID), r.count)
-		if i < len(hxRules)-1 {
+	for i, g := range hxGroups {
+		// 分组标题后附上该组最高阶材料的持有数，让玩家一眼看到能换到哪
+		fmt.Fprintf(&sb, "%s（%s 有%d）", g.name, w.game.Items[hxRules[g.hi-1].wantID].Name, w.hxBagCount(p, hxRules[g.hi-1].wantID))
+		if i < len(hxGroups)-1 {
 			sb.WriteString("\n")
 		}
 	}
 	w.sendWindow(p, n, "select", BtnCancel, hxMain, sb.String())
+}
+
+// helmExSub 是组内选单：列出该组每条兑换「材料×个数 → 成品 (有x/n)」。
+func (w *World) helmExSub(p, n *entity, gi int) {
+	g := hxGroups[gi]
+	var sb strings.Builder
+	sb.WriteString("0\n")
+	for i := g.lo - 1; i < g.hi; i++ {
+		r := hxRules[i]
+		m := w.game.Items[r.wantID]
+		out := w.game.Items[r.giveID]
+		if m == nil || out == nil {
+			continue
+		}
+		fmt.Fprintf(&sb, "%s×%d → %s (有%d/%d)", m.Name, r.count, out.Name, w.hxBagCount(p, r.wantID), r.count)
+		if i < g.hi-1 {
+			sb.WriteString("\n")
+		}
+	}
+	w.sendWindow(p, n, "select", BtnCancel, hxSub, sb.String())
+	p.window.cost = gi // 组内选单记着选的分组
 }
 
 // helmExReply 是窗口回传。
@@ -152,28 +186,43 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 			return
 		}
 		sel := data.Atoi(arg)
-		if sel < 1 || sel > len(hxRules) {
+		if sel < 1 || sel > len(hxGroups) {
 			return
 		}
-		r := hxRules[sel-1]
-		g := w.game.Items[r.giveID]
+		w.helmExSub(p, n, sel-1)
+	case hxSub:
+		if button == BtnCancel {
+			w.helmExShow(p, n) // 取消：回主选单
+			return
+		}
+		gi := win.cost
+		if gi < 0 || gi >= len(hxGroups) {
+			return
+		}
+		g := hxGroups[gi]
+		sel := data.Atoi(arg)
+		if sel < 1 || sel > g.hi-g.lo+1 {
+			return
+		}
+		r := hxRules[g.lo-1+sel-1]
+		out := w.game.Items[r.giveID]
 		m := w.game.Items[r.wantID]
-		if g == nil || m == nil {
+		if out == nil || m == nil {
 			return
 		}
-		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」（%s）吗？", r.count, m.Name, g.Name, strings.TrimSpace(g.Memo))
+		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」（%s）吗？", r.count, m.Name, out.Name, strings.TrimSpace(out.Memo))
 		w.sendWindow(p, n, "message", BtnYesNo, hxVerify, npcText(text))
-		p.window.cost, p.window.event = sel, 0 // 确认窗上记选了第几条
+		p.window.cost, p.window.event = g.lo-1+sel-1, 0 // 确认窗上记 hxRules 的下标
 	case hxVerify:
 		if button != BtnYes {
 			w.helmExShow(p, n) // 取消：回到主选单
 			return
 		}
 		sel := win.cost
-		if sel < 1 || sel > len(hxRules) {
+		if sel < 0 || sel >= len(hxRules) {
 			return
 		}
-		r := hxRules[sel-1]
+		r := hxRules[sel]
 		g := w.game.Items[r.giveID]
 		if g == nil {
 			return
