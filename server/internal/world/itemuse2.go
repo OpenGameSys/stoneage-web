@@ -83,6 +83,8 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.newbieRideGift(e, slot)
 	case "ITEM_NewbieGiftBox": // 额外新功能（新手礼盒，福利商店免费领）：打开给整套新手套装 + 回复药
 		w.newbieGiftBox(e, slot)
+	case "ITEM_PointReset": // 额外新功能（洗点石）：等级不清零，已分配的四项点数全部收回重新加
+		w.pointReset(e, slot)
 	case "ITEM_useRenameItem":
 		w.renameList(e, slot, 0) // 先不用掉，改名成功才扣次数
 	case "ITEM_WaterWordStatus":
@@ -430,6 +432,29 @@ func (w *World) newbieGiftBox(e *entity, slot int) {
 	}
 	w.itemsChanged(e)
 	w.sysMsg(e, "打开了新手礼盒，获得新手装备一套与新手回复药×5！", colorYellow)
+}
+
+// pointReset 是洗点石（ITEM_PointReset，额外新功能）：等级与转生不变，把已分配到体力 / 腕力 / 耐力 / 敏捷的
+// 点数全部收回（加回 c.Points），玩家重新加。转生的基础值也一并收回（转生次数多的收回得多），HP 记 -1 按
+// 新点数重算。战斗 / 交易中不用掉。
+func (w *World) pointReset(e *entity, slot int) {
+	if e.fight != nil {
+		w.sysMsg(e, "战斗中不能使用。", colorYellow)
+		return
+	}
+	if e.trade != nil || e.stall != nil || e.buying != nil {
+		w.sysMsg(e, "交易中不能使用。", colorYellow)
+		return
+	}
+	c := &e.char
+	total := c.Vital + c.Str + c.Tgh + c.Dex
+	c.Points += total
+	c.Vital, c.Str, c.Tgh, c.Dex = 0, 0, 0, 0
+	c.HP = -1 // 满血并按新点数重算（与转生 / 五转石头一致）
+	w.sysMsg(e, fmt.Sprintf("洗点成功！收回%d点可分配点数，等级与转生次数不变，请重新加点。", total), colorYellow)
+	w.useUp(e, slot)
+	w.sendStatus(e)
+	w.itemsChanged(e)
 }
 
 // useTransReset5 是五转石头（ITEM_TransReset5）：已经 5 转的人用后回到 1 级 0 经验，四项基本状态清 0，
