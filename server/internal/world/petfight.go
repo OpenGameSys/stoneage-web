@@ -94,22 +94,18 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			e.pets.Battle = -1
 			e.char.Charm = max(0, min(100, e.char.Charm+battle.CHFixPetEscape))
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot+5:
+		case x.FlightVictim != nil && x.FlightVictim.Slot == ft.slot+5:
 			// 宠物被击飞（BATTLE_UltimateExtra）：离开战斗、收回（CHAR_DEFAULTPET = -1），P_vs_E 扣忠诚度 AI_FIX_PETULTIMATE（主人 10 级以下减半）
-			if pf := ft.b.F[ft.slot+5]; pf != nil {
-				pf.Escaped = true
-			}
+			// 战斗事件按发生顺序结算，但战斗格位已是回合结束时的状态；不能误标同回合新叫出的宠物。
+			x.FlightVictim.Escaped = true
 			e.pets.Battle = -1
 			if !ft.room.pvp && ft.pet >= 0 && e.pets.Pets[ft.pet] != nil {
 				e.pets.Pets[ft.pet].addVariableAI(battle.AIFixPetUltimate / deadDiv(e))
 			}
 			pets = true
-		case x.Fly > 0 && x.Target == ft.slot:
-			// 自己被击飞：宠物一起退场（BATTLE_PetDefaultExit），P_vs_E 扣魅力 CH_FIX_PLAYEULTIMATE 与出战宠物的忠诚度 AI_FIX_PLAYERULTIMATE；
+		case x.FlightVictim != nil && x.FlightVictim.Slot == ft.slot:
+			// 宠物已由战斗层即时退场（BATTLE_PetDefaultExit），这里结算 P_vs_E 的魅力与宠物忠诚度惩罚；
 			// 离开战斗与传回记录点在 resolveTurn → flownHome
-			if pf := ft.b.F[ft.slot+5]; pf != nil {
-				pf.Escaped = true
-			}
 			if !ft.room.pvp {
 				e.char.Charm = max(0, min(100, e.char.Charm+battle.CHFixPlayerUltimate/deadDiv(e)))
 				if ft.pet >= 0 && e.pets.Pets[ft.pet] != nil {
@@ -175,7 +171,7 @@ func (w *World) settlePet(e *entity, ft *fight) {
 // 经验共享时改算在主人名下（经验还是大家一起拿，忠诚度不给新叫出来的那只）。
 func (w *World) settleRecalled(e *entity, ft *fight, pf *battle.Fighter) {
 	for _, f := range ft.b.F {
-		if f != nil && f.Enemy() && f.KilledBy == pf.Slot {
+		if f != nil && f.Enemy() && !f.ComboDefeat() && f.KilledBy == pf.Slot {
 			f.KilledBy = -1
 			if w.Rules.ShareExp {
 				f.KilledBy = ft.slot
@@ -221,7 +217,7 @@ func (w *World) petDeathLoss(e *entity, p *Pet) {
 	w.sysMsg(e, fmt.Sprintf("%s倒下了，成长减少了。", p.displayName()), colorYellow)
 }
 
-// petKills 是宠物打倒的敌人（BATTLE_AddExp 的 pBidList 是宠物时）。
+// petKills 是宠物打倒、或参与合击打倒的敌人（BATTLE_AddExpItem 的 pBidList）。
 func petKills(ft *fight) []*battle.Fighter {
 	pf := ft.b.F[ft.slot+5]
 	if ft.pet < 0 || pf == nil {
@@ -229,20 +225,23 @@ func petKills(ft *fight) []*battle.Fighter {
 	}
 	var out []*battle.Fighter
 	for _, f := range ft.b.F {
-		if f != nil && f.Enemy() && f.HP <= 0 && f.KilledBy == pf.Slot {
+		if f == nil || !f.Enemy() || f.HP > 0 || f.Captured {
+			continue
+		}
+		if petDefeatCredit(f, pf) {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-// petKillExp 是 BATTLE_AddExp 里宠物的那一份：打倒的敌人的经验按宠物与敌人的等级差折算。
-func (w *World) petKillExp(ft *fight) int {
-	exp := 0
-	for _, f := range petKills(ft) {
-		exp += battle.KillExp(f.Exp, ft.b.F[ft.slot+5].Level, f.Level)
+// petDefeatCredit is the pet's own eligibility, shared by individual EXP and loyalty.
+func petDefeatCredit(enemy, pet *battle.Fighter) bool {
+	if enemy.ComboDefeat() {
+		joined, _ := enemy.ComboParticipant(pet)
+		return joined
 	}
-	return exp
+	return enemy.KilledBy == pet.Slot
 }
 
 // petResult：战斗结束时出战宠物拿经验、升级，回传结果窗口的一行（宠物倒下时拿不到）。

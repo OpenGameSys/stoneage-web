@@ -335,6 +335,7 @@ func (b *Battle) support(f *Fighter, c Command, ev *[]Event) {
 	} else {
 		t.HP = max(1, t.MaxHP/2)
 		t.status = [stCount]int{}
+		t.KilledBy, t.KilledRide, t.comboCredits = -1, false, nil
 		e.Damage = t.HP
 	}
 	e.HP, e.Status = t.HP, t.Status()

@@ -22,6 +22,7 @@
       ["damage", "int"], ["hp", "int"], ["dead", "bool"], ["ok", "bool"], ["skill", "string"], ["status", "int"],
       ["guardian", "int"], ["combo", "bool"], ["actorHp", "int"], ["mpDamage", "int"], ["guarded", "bool"],
       ["petDamage", "int"], ["rideHp", "int"], ["fall", "bool"], ["effect", "int"], ["actorMp", "int"], ["shoot", "int"], ["fly", "int"],
+      ["actorPetDamage", "int"], ["actorRideHp", "int"], ["actorFall", "bool"],
       ["name", "string"], ["sprite", "int"], ["level", "int"], ["maxHp", "int"], ["att", "string"]],
     "ShopItem": [["name", "string"], ["level", "int"], ["price", "int"], ["image", "int"], ["info", "string"],
       ["sealed", "bool"], ["slot", "int"], ["pile", "int"], ["fame", "int"]],

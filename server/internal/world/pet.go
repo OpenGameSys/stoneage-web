@@ -62,6 +62,8 @@ type Pet struct {
 	Guard bool `json:"guard,omitempty"`
 	// Born 是捕获时的体腕耐敏（扩展资料算实际成长用，petext.go）；旧存档没有
 	Born *[4]int `json:"born,omitempty"`
+	// Address used only for combo credit inside a battle, never saved.
+	battleIdentity battle.RosterPetIdentity
 }
 
 // gbkLen 是字串在原版（GBK）里的字节数：中文 2 个字节。
@@ -248,7 +250,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
 		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr,
 		Base: [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
-		Pet:  true, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
+		Pet:  true, RosterPet: &p.battleIdentity, CharID: int(e.char.ID), Loyalty: w.petLoyalty(e, p), Rare: p.Rare, Weapon: -1}
 	if p.Mag == nil {
 		p.Mag = &battle.MagicSkill{}
 	}
