@@ -36,7 +36,7 @@ const (
 	fmMaxMember     = 50            // FAMILY_MAX_MEMBER（gmsv 的阵列大小；AC 与客户端写 100）
 	fmMaxNum        = 1000          // FAMILY_MAXNUM
 	fmMaxElder      = 5             // FMELDERNUM
-	fmSetupNum      = 5             // MIN_MEMBERNUM：正式族人到这个数才算成立
+	fmSetupNum      = 1             // MIN_MEMBERNUM：正式族人到这个数才算成立（已放开：原版 5 人，一个人也算正式家族）
 	fmFee           = 10000         // 成立手续费（见文件开头）
 	fmLeaderLv      = 30            // FMLEADERLV
 	fmMemoMax       = 35            // DENGONFILELINENUM
@@ -200,6 +200,7 @@ func NewFamilies(db store.Store, log *slog.Logger) *Families {
 			continue
 		}
 		fm.ID = id
+		fm.recount() // 存档里的 setup 标志按现在的门槛重算（门槛放开后让 1 人的家族也算正式成立）
 		f.list[id] = fm
 		for _, m := range fm.Members {
 			if m != nil {

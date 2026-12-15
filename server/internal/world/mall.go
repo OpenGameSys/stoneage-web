@@ -23,6 +23,21 @@ var mallGoods = map[int]mallItem{
 	32810: {Price: 10, Coin: false}, // 年兽礼盒（随机一只年兽）：积分 10
 	2240:  {Price: 50, Coin: false}, // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
 	2547:  {Price: 5, Coin: false, Pet: 2547}, // 79 级满属性玛蕾菲雅（宠物转生用）：积分 5
+	// PK 系列道具（名字 PK 开头的全部）：石币 0
+	2172: {Price: 0, Coin: true}, // PK用气力回复药（气 100）
+	2173: {Price: 0, Coin: true}, // PK用耐久力回复药（耐 800）
+	2174: {Price: 0, Coin: true}, // PK用豪华船生鱼片（我方全体耐 500，料理）
+	2175: {Price: 0, Coin: true}, // PK用麻辣什锦火锅（全体沉默回复）
+	2176: {Price: 0, Coin: true}, // PK用威鲁护身符1（魅+1 守护精灵，装备）
+	2177: {Price: 0, Coin: true}, // PK用阿西美拉护身符1（魅+1 光精灵，装备）
+	2178: {Price: 0, Coin: true}, // PK用美丽尼亚护身符1（魅+1 镜精灵，装备）
+	2179: {Price: 0, Coin: true}, // PK用缪雷金币（魅+5 奥萝拉精灵，装备）
+	2180: {Price: 0, Coin: true}, // PK用阿鲁帖拉金币（魅+5 彩虹精灵，装备）
+	2181: {Price: 0, Coin: true}, // PK用阿萨Lv5金币（魅+5 大地精灵Lv5，装备）
+	2182: {Price: 0, Coin: true}, // PK用阿昆尼斯Lv5金币（魅+5 水精灵Lv5，装备）
+	2183: {Price: 0, Coin: true}, // PK用芙雷美雅Lv5金币（魅+5 火精灵Lv5，装备）
+	2184: {Price: 0, Coin: true}, // PK用温蒂妮Lv5的金币（魅+5 风精灵Lv5，装备）
+	2185: {Price: 0, Coin: true}, // PK用西鲁菲雅Lv2护身符（魅+1 高等净化精灵Lv2，装备）
 }
 
 type mallItem struct {

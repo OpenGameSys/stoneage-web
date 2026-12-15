@@ -118,6 +118,7 @@ func (w *World) rescueEntry(e, target *entity) {
 		w.sysMsg(e, "无法参战。", colorYellow)
 		return
 	}
+	w.vendorClear(e) // H5 改：开打先收摊（同 fight.go）
 	w.joinRoom(room, e, slot)
 	w.sendBattleStart(e, room.field, 0)
 	e.client.Send(&proto.HelpFlag{On: room.help})

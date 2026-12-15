@@ -386,7 +386,9 @@ func (w *World) battleMembers(e *entity) []*entity {
 // broadcastMark 告诉看得到 e 的人（与 e 自己）它头上的记号变了（CA 的队长 21、战斗 20、观战 22）。
 func (w *World) broadcastMark(e *entity) {
 	msg := e.mark()
-	e.client.Send(msg)
+	if e.client != nil { // 地上的摊位实体与离线摊主没有连线
+		e.client.Send(msg)
+	}
 	for _, o := range w.floors[e.floor] {
 		if o != e && o.client != nil && o.visible[e.id] {
 			o.client.Send(msg)
@@ -395,9 +397,10 @@ func (w *World) broadcastMark(e *entity) {
 }
 
 // mark 是 e 头上的记号：队长、战斗 / 求救、交易中（CHAR_ACTTRADE：交易与摆摊的买卖双方）、摊位名（CHAR_STREETVENDOR_OPEN）。
+// H5 改：摊位名只画在地上的摊位实体（kind "vendor"）上——摊主可以走开，招牌跟着摊不跟着人。
 func (e *entity) mark() *proto.ObjMark {
 	m := &proto.ObjMark{ID: e.id, Leader: e.isLeader(), Trade: e.trade != nil || e.buying != nil || (e.stall != nil && e.stall.who != nil)}
-	if e.stall != nil {
+	if e.kind == "vendor" && e.stall != nil {
 		m.Vendor = e.stall.title
 	}
 	if e.watch != nil {

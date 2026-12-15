@@ -5,5 +5,8 @@ warpx:5
 warpy:7
 statrate:38
 enemylev:140
+noclone:1
+askbattlemsg1:要挑战第4层守卫吗？
+askbattlemsg2:（挑战楼层里不能带强力伴侣）
 startmsg:第4层守卫出现了！
 enemyno:2629,5150,5483,5484,5485,5681,5682,5683

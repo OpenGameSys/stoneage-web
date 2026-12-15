@@ -77,6 +77,7 @@ var gmMenu = []proto.GmItem{
 		Defaults: []string{"", "1", "37", "37", "38", "38"}, Hint: "设定基础成长（CHAR_ALLOCPOINT），总和上限 150；不填角色就设自己的"},
 	{Group: "宠物", Cmd: "/petlv", Name: "宠物等级", Args: []string{"宠物", "等级"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "30"}, Hint: "照升级的方式长上去（只能往上）"},
 	{Group: "宠物", Cmd: "/petai", Name: "宠物忠诚", Args: []string{"宠物", "变动值"}, Kinds: []string{"pet", ""}, Defaults: []string{"", "10000"}, Hint: "忠诚度变动值，10000 = +100"},
+	{Group: "宠物", Cmd: "/petmag", Name: "魔法熟练度", Args: []string{"角色", "宠物", "属性", "熟练度"}, Kinds: []string{"player", "pet", "opt:地|水|火|风", ""}, Defaults: []string{"", "1", "地", "100"}, Hint: "设定攻击魔法熟练度（0..100），不填角色就设自己的"},
 	{Group: "宠物", Cmd: "/petskill", Name: "教宠物技能", Args: []string{"宠物", "技能栏", "技能"}, Kinds: []string{"pet", "opt:1|2|3|4|5|6|7", "skill"},
 		Defaults: []string{"", "1", ""}, Hint: "放进第几个技能栏（栏数不够会加开）；点\"选择\"从全部技能里挑"},
 	{Group: "宠物", Cmd: "/petname", Name: "宠物改名", Args: []string{"宠物", "名字"}, Kinds: []string{"pet", ""}, Hint: "不管是谁抓的都能改（最多 16 个字节）"},
@@ -833,6 +834,40 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		p.addVariableAI(v)
 		w.petsChanged(e)
 		reply("%s 的忠诚度为 %d", p.displayName(), w.petLoyalty(e, p))
+
+	case "/petmag": // /petmag [角色] 格位 属性 熟练度：设定宠物的攻击魔法熟练度（Mag.Lv，0..100）；不带角色就设自己的
+		var t *entity
+		var ai int
+		if len(f) >= 5 { // 带角色：/petmag 角色 格位 属性 熟练度
+			t, ai = player(1), num(4, 0, 100)
+		} else {
+			t, ai = e, num(3, 0, 100)
+		}
+		slot := num(2, 1, PetSlots) - 1 // 菜单与玩家习惯从 1 数
+		if bad || t == nil {
+			return true
+		}
+		el := strings.Index("地水火风", func() string { // 属性参数取一个字
+			if len(f) >= 5 {
+				return f[3]
+			}
+			return f[2]
+		}())
+		if el < 0 {
+			reply("属性要写 地 / 水 / 火 / 风其中一个")
+			return true
+		}
+		if t.pets.Pets[slot] == nil {
+			reply("%s 的第 %d 格没有宠物", t.name, slot+1)
+			return true
+		}
+		if t.pets.Pets[slot].Mag == nil {
+			t.pets.Pets[slot].Mag = &battle.MagicSkill{}
+		}
+		t.pets.Pets[slot].Mag.Lv[el] = ai
+		t.pets.Pets[slot].Mag.AtkExp[el] = 0 // 经验清零，从新等级开始积累
+		w.petsChanged(t)
+		reply("把 %s 的 %s 的%s魔法熟练度设为 %d", t.name, t.pets.Pets[slot].displayName(), "地水火风"[el:el+1], ai)
 
 	case "/war": // /war 对战场 prepare|fight|end|clear|show：把家族对战的排程拨到某个阶段
 		id := num(1, 1, 99)

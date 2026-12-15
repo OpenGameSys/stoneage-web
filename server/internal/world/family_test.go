@@ -126,17 +126,12 @@ func TestFamily(t *testing.T) {
 		t.Errorf("留言不对：%+v", win)
 	}
 
-	// 庄园：人数、声望不够不能申请；补够后申请，族人能过庄园的门
+	// 庄园：声望不够不能申请；补够后申请（人数条件已放开，一个人也能申请），族人能过庄园的门
 	w.Family(l, "P|0|100|607|563")
 	if !strings.Contains(fmtMsgs(cll.take()), "声望不足") {
 		t.Error("声望不够应被拒绝")
 	}
 	w.Do(func() { w.gmFamily(w.players[l], "fame", 1000) })
-	w.Family(l, "P|0|100|607|563")
-	if !strings.Contains(fmtMsgs(cll.take()), "人数未达申请标准") {
-		t.Error("人数不够应被拒绝")
-	}
-	w.Do(func() { w.gmFamily(w.players[l], "fill", 8) })
 	w.Family(l, "P|0|100|607|563")
 	if !strings.Contains(fmtMsgs(cll.take()), "申请家族据点ＯＫ") {
 		t.Fatal("应申请到庄园")

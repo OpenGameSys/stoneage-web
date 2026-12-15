@@ -1,4 +1,4 @@
-// 换礼商（升级兑换）：福利商店右边的 NPC。打开后是多页选单（装备 / 待加），每页列出
+// 换礼商（升级兑换）：福利商店右边的 NPC。打开后是多页选单，每页列出
 // "5 件本级合成装备 → 1 个下一级宝箱"的兑换。玩家点一项后弹确认窗，确认时收走
 // 5 件装备（任意编号、只要名字是那一级的合成装备，按道具名前缀匹配）给出对应宝箱。
 package world
@@ -14,7 +14,7 @@ import (
 const (
 	upSeqTab    = 561 // 兑换页（select 选单）
 	upSeqVerify = 562 // 确认窗（是 / 否）
-	upSeqTabSel = 563 // 分类页（手环 / 铠甲 / 头盔）
+	upSeqTabSel = 563 // 分类页
 )
 
 // upRule 是一条兑换：namePrefix 是收的装备名前缀（"合成手环 7"，素装与带属性的都算），count 是要几件，
@@ -25,49 +25,23 @@ type upRule struct {
 	box    int
 }
 
-// 装备页的兑换表：手环 7→8→9→10、铠 10..19、兜 11..19（每条收 5 件给 1 个下一级宝箱）。
+// 装备页的兑换表：只收手环 7→8→9→10（每条收 5 件给 1 个下一级宝箱）。
 var upRules = []upRule{
 	{"合成手环 7", 5, 32783},
 	{"合成手环 8", 5, 32784},
 	{"合成手环 9", 5, 32779},
-	{"合成铠 10", 5, 32785},
-	{"合成铠 11", 5, 32786},
-	{"合成铠 12", 5, 32787},
-	{"合成铠 13", 5, 32788},
-	{"合成铠 14", 5, 32789},
-	{"合成铠 15", 5, 32790},
-	{"合成铠 16", 5, 32791},
-	{"合成铠 17", 5, 32792},
-	{"合成铠 18", 5, 32793},
-	{"合成铠 19", 5, 32794},
-	{"合成兜 11", 5, 32795},
-	{"合成兜 12", 5, 32796},
-	{"合成兜 13", 5, 32797},
-	{"合成兜 14", 5, 32798},
-	{"合成兜 15", 5, 32799},
-	{"合成兜 16", 5, 32800},
-	{"合成兜 17", 5, 32801},
-	{"合成兜 18", 5, 32802},
-	{"合成兜 19", 5, 32803},
 }
 
 // upTabSize 是 select 选单一屏几行（原版 NPC 窗口最多 10 个可选行）；超出的翻页。
 const upTabSize = 9
 
 func (w *World) upTabs() []string {
-	// tab 名与规则下标段：装备一页放不下 22 条，分「手环」「铠甲」「头盔」三页
-	return []string{"手环", "铠甲", "头盔"}
+	// 只有手环一类了（铠甲 / 头盔的兑换已按需求去掉）
+	return []string{"手环"}
 }
 
 func (w *World) upRulesOf(tab int) []upRule {
-	switch tab {
-	case 0:
-		return upRules[:3]
-	case 1:
-		return upRules[3:13]
-	default:
-		return upRules[13:]
-	}
+	return upRules
 }
 
 // upPageOf 把一个 tab 的规则切成每页 n 条（NPC 窗口一屏 8 行，行间还要空行隔开：4 条一页刚好）。
@@ -122,23 +96,13 @@ func (w *World) upTakePrefix(p *entity, prefix string, n int) bool {
 	return n == 0
 }
 
-// upgradeTalk 是对话入口：发「手环 / 铠甲 / 头盔」三行的 select 选单（第一行是页号 0）。
-// 分类之间空一行隔开，免得挨太近点错。
+// upgradeTalk 是对话入口：直接发手环的兑换选单（只有一类，不再弹分类选单）。
 func (w *World) upgradeTalk(p, n *entity) {
 	if max(abs(n.x-p.x), abs(n.y-p.y)) > 2 {
 		return
 	}
 	w.face(p, n)
-	tabs := w.upTabs()
-	var sb strings.Builder
-	sb.WriteString("0\n")
-	for i, t := range tabs {
-		sb.WriteString("· " + t + "升级")
-		if i < len(tabs)-1 {
-			sb.WriteString("\n\n")
-		}
-	}
-	w.sendWindow(p, n, "select", BtnCancel, upSeqTabSel, sb.String())
+	w.upgradeShowTab(p, n, 0, 0)
 }
 
 // upgradeShowTab 发某一页的兑换选单：每行「5个合成手环7 → 手环8宝箱 (身上x/5)」，

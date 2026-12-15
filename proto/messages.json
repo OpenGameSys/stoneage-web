@@ -537,6 +537,14 @@
       [
         "joint",
         "int"
+      ],
+      [
+        "stat",
+        "int"
+      ],
+      [
+        "statVal",
+        "int"
       ]
     ],
     "ShopItem": [

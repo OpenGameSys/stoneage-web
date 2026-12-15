@@ -146,7 +146,7 @@ func (w *World) fmAdd(e *entity, f []string) {
 	fam.list[id], fam.byChar[e.char.ID], fam.online[e.char.ID] = fm, fm, w
 	w.resetMomentum(e, "成立家族个人气势归零")
 	fam.save(fm)
-	w.fmMessage(e, "\n恭喜你成立了新的家族！但请在７天之内召集到１０名族人加入，不然会取消家族资格喔。")
+	w.fmMessage(e, "\n恭喜你成立了新的家族！（H5 不设 7 天 10 人的资格检查，1 个人的家族也是正式家族）")
 	w.famSync(e)
 }
 

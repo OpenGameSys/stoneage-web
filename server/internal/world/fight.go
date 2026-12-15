@@ -133,6 +133,7 @@ func (w *World) startBattleWith(e *entity, enemies []*battle.Fighter, npc *entit
 	// /flymode（rules.flyMode）只在野外遇怪的战斗生效：任务（onEnd）与 NPC（npc）开的战斗不带 FlyCheat
 	noFly := npc != nil || onEnd != nil
 	for i, m := range w.battleMembers(e) { // 队长在 0，队员依序 1..4（BATTLE_CreateVsEnemy 的 BATTLE_PartyNewEntry）
+		w.vendorClear(m) // H5 改：摆摊可以走动，开打时先把摊收起来（原版摆着摊走不了，不会有摊着开打的情形）
 		w.joinRoom(room, m, i)
 		if noFly {
 			for _, f := range []*battle.Fighter{b.F[i], b.F[i+battle.SideOffset]} {
@@ -192,10 +193,12 @@ func (w *World) joinRoom(room *battleRoom, m *entity, slot int) {
 		if maxHP, maxMP := w.maxHPMP(m); maxHP > 0 {
 			c.HP, c.MP = maxHP, maxMP
 		}
-		if sp := m.pets.Pets[m.pets.Battle]; sp != nil {
-			d, _ := w.petDerive(sp)
-			if d.HP > 0 {
-				sp.HP = d.HP
+		if i := m.pets.Battle; i >= 0 {
+			if sp := m.pets.Pets[i]; sp != nil {
+				d, _ := w.petDerive(sp)
+				if d.HP > 0 {
+					sp.HP = d.HP
+				}
 			}
 		}
 	}
@@ -560,7 +563,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 			Result: string(x.Result), Damage: x.Damage, HP: x.HP, Dead: x.Dead, OK: x.OK, Skill: x.Skill,
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, Joint: x.Joint, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal})
 	}
 	for _, m := range room.members {
 		m.client.Send(msg)
@@ -789,8 +792,10 @@ func (w *World) battleExp(e *entity, ft *fight) (char, pet, ride int) {
 		}
 	}
 	shareBoost := e.addExp
-	if rp := e.pets.Pets[e.pets.Battle]; !w.Rules.ShareExp && e.pets.Battle >= 0 && rp != nil && rp.AddExp.secs > 0 {
-		shareBoost = rp.AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+	if !w.Rules.ShareExp && e.pets.Battle >= 0 {
+		if rp := e.pets.Pets[e.pets.Battle]; rp != nil && rp.AddExp.secs > 0 {
+			shareBoost = rp.AddExp // 宠物经验丹：出战宠物用自己的加成（H5 额外新功能）
+		}
 	}
 	return e.addExp.boost(w.Rules.scaleExp(char)), shareBoost.boost(w.Rules.scaleExp(w.petKillExp(ft))), w.Rules.scaleExp(ride)
 }

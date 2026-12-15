@@ -6,5 +6,8 @@ warpx:8
 warpy:3
 statrate:38
 enemylev:145
+noclone:1
+askbattlemsg1:要挑战第5层最终守卫吗？
+askbattlemsg2:（挑战楼层里不能带强力伴侣）
 startmsg:最终守卫出现了，做好觉悟吧！
 enemyno:5483,5484,5485,5486,5487,5681,5682,5683

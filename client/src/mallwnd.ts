@@ -20,6 +20,20 @@ const POINT_TAB = "积分商城";
 // 石币商城的商品清单：[道具号（服务端 mallGoods 的）, 显示名, 价格文字]
 const COIN_GOODS: [number, string, string][] = [
   [12808, "豪华船生鱼片", "0 石币"],
+  [2172, "PK用气力回复药", "气力100前后回复"],
+  [2173, "PK用耐久力回复药", "耐久力800前后回复"],
+  [2174, "PK用豪华船生鱼片", "耐500回复（我方全体）"],
+  [2175, "PK用麻辣什锦火锅", "沉默状态回复（全体）"],
+  [2176, "PK用威鲁护身符1", "魅+1，守护精灵（装备）"],
+  [2177, "PK用阿西美拉护身符1", "魅+1，光之精灵（装备）"],
+  [2178, "PK用美丽尼亚护身符1", "魅+1，镜之精灵（装备）"],
+  [2179, "PK用缪雷金币", "魅+5，极光的精灵（装备）"],
+  [2180, "PK用阿鲁帖拉金币", "魅+5，彩虹的精灵（装备）"],
+  [2181, "PK用阿萨Lv5金币", "魅+5，大地的精灵Lv5（装备）"],
+  [2182, "PK用阿昆尼斯Lv5金币", "魅+5，水的精灵Lv5（装备）"],
+  [2183, "PK用芙雷美雅Lv5金币", "魅+5，火炎的精灵Lv5（装备）"],
+  [2184, "PK用温蒂妮Lv5的金币", "魅+5，疾风的精灵Lv5（装备）"],
+  [2185, "PK用西鲁菲雅Lv2护身符", "魅+1，高等净化精灵Lv2（装备）"],
 ];
 
 // 积分商城的商品清单（服务端 mallGoods 里 Coin=false 的）
@@ -30,7 +44,7 @@ const POINT_GOODS: [number, string, string][] = [
   [2240, "宠技罐头·撕裂伤口1", "50 积分"],
 ];
 
-const W = 5, H = 7; // 320×336（积分页 4 个商品，每个独占两行）
+const W = 9, H = 9; // 576×432（石币页 14 个商品：名字 + 效果说明 + 购买三列不重叠；积分页 4 个商品每个独占两行）
 const ROW = 20;
 
 export class MallWindow {
@@ -70,17 +84,17 @@ export class MallWindow {
     if (ui.text(x + W * 32 - 28, y + H * 48 - 36, "关　闭", FONT.AQUA, "mall-close")) this.close();
   }
 
-  /** 石币商城页：商品清单（名字 + 价格），点"购买"发货；下面标注身上的石币 */
+  /** 石币商城页：商品清单（名字 + 效果说明），点"购买"发货；下面标注身上的石币 */
   private coinFrame(x: number, y: number) {
     const ui = this.host.ui;
     ui.text(x + 28, y + 76, `身上的石币：${this.host.gold()}`, FONT.GRAY);
     let ly = y + 102;
-    for (const [item, name, price] of COIN_GOODS) {
-      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
-      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
-      ui.text(x + W * 64 - 160, ly, price, FONT.YELLOW);
-      if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
-      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」领到道具栏。`;
+    for (const [item, name, desc] of COIN_GOODS) {
+      if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, "0 石币");
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${desc}）：0 石币，点「购买」领到道具栏。`;
+      ui.text(x + W * 64 - 310, ly, desc, FONT.GRAY);
+      if (ui.text(x + W * 64 - 66, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, "0 石币");
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${desc}）：0 石币，点「购买」领到道具栏。`;
       ly += ROW;
     }
   }

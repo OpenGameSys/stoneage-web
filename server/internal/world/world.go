@@ -36,9 +36,9 @@ const (
 	SaveInterval = 30 * time.Second
 	// 多久按 SA 时间检查一次 TimeMan 的图（原版是周围有人动作时 NPC_TimeManWatch 检查；一个 SA 时约 5.3 秒）
 	timeManInterval = 5 * time.Second
-	// stayEncountInterval 是原地遇敌的节拍（CHAR_BattleStayLoop，原版 2.5 秒；这里 8 秒，
-	// 要给战斗结果窗口留够时间——太密的话结果窗口刚弹出来就被下一场战斗盖掉，看不到经验）
-	stayEncountInterval = 8 * time.Second
+	// stayEncountInterval 是原地遇敌的节拍（CHAR_BattleStayLoop，原版 2.5 秒；这里 5 秒——
+	// 太密的话战斗结果窗口刚弹出来就被下一场战斗盖掉，看不到经验）
+	stayEncountInterval = 5 * time.Second
 	npcIDBase           = 1_000_000
 )
 
@@ -121,20 +121,22 @@ func (e *entity) info() proto.ObjInfo {
 }
 
 type World struct {
-	Name       string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
-	game       *data.Game
-	db         store.Store
-	log        *slog.Logger
-	cmds       chan func()
-	floors     map[int]map[int]*entity // 楼层 → 实体
-	players    map[int]*entity         // 角色 ID → 实体
-	mergeCache []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
-	towns      []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
-	now        func() time.Time
-	rnd        *rand.Rand
+	Name          string // 线路名（大区 + 线路，星球频道的 [星球X] 用）
+	game          *data.Game
+	db            store.Store
+	log           *slog.Logger
+	cmds          chan func()
+	floors        map[int]map[int]*entity // 楼层 → 实体
+	players       map[int]*entity         // 角色 ID → 实体
+	vendorOffline map[int]*entity         // 离线摆摊：角色 ID → 摊位实体（连线已换 nopClient，还在地图上；上线或卖完撤掉）
+	mergeCache    []mergeTarget           // 能加工出来的道具（merge.go，第一次加工时建立）
+	towns         []gmTown                // GM /town2 的村庄清单（记录点 / 长老的位置，开机建）
+	now           func() time.Time
+	rnd           *rand.Rand
 	// groundSeq 编地上物的 id（groundIDBase 起）；ticks 是时钟跳了几次（5 秒一次）
 	groundSeq, ticks int
 	partnerSeq       int  // partnerSeq 编强力伴侣复制体的 id（partnerIDBase 起）
+	vendorSeq        int  // vendorSeq 编摆摊实体（vendor.go，vendorIDBase 起）
 	partyWarping     bool // 正在把队员跟着队长传送
 	remoteWindow     bool // 正在发远程接任务的 NPC 窗口（QuestTake）：exchangeReply 不检查与 NPC 的距离
 	battleSeq        int  // 战斗的编号（地图上的战斗记号 CG_VS_MARK 按它轮换）
@@ -171,7 +173,7 @@ type World struct {
 // New 创建一条线路的世界。seed 决定 NPC 的随机出生位置（不同线路的 NPC 站位可以不同）。
 func New(game *data.Game, db store.Store, log *slog.Logger, seed int64) *World {
 	w := &World{game: game, db: db, log: log, cmds: make(chan func(), 1024),
-		floors: map[int]map[int]*entity{}, players: map[int]*entity{}, now: time.Now,
+		floors: map[int]map[int]*entity{}, players: map[int]*entity{}, vendorOffline: map[int]*entity{}, now: time.Now,
 		rnd: rand.New(rand.NewPCG(uint64(seed), 1)), saves: make(chan func(), 4096), started: time.Now(),
 		quizzes: map[int]*quizState{}, wake: make(chan struct{}, 1), Rules: DefaultRules()}
 
@@ -360,6 +362,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.unequipProfession(e)
 
 		e.pets = parsePets(c.Pets)
+		w.vendorOfflineReclaim(e) // 离线摆摊：把留在地图上的摊位接回来（道具与宠物都解析完了，摊位的引用换成新实体的）
 		e.magic = parseMagic(c.Magic)
 		e.addExp = parseAddExp(c.AddExp)
 		e.book = parseAddressBook(c.AddressBook)
@@ -449,10 +452,36 @@ func (w *World) Leave(charID int, cl Client) {
 }
 
 func (w *World) leave(e *entity) {
+	w.vendorLeave(e) // 看着别人的摊就先放下（buying 残留会让卖家一直"交易中"，别的买家也打不开这个摊）
 	w.cleanupClones(e) // 强力伴侣：本体下线，复制体一起收回
 	w.abandonBattle(e)
 	w.cancelTrade(e)
-	w.vendorClear(e)
+	// 离线摆摊（H5 新增）：开张的角色下线不收摊——地上的摊位实体照旧（买家照常买），玩家实体下线
+	//（摊位记在 vendorOffline，不挡这个位置再登录）；货款照走账号积分；再上线时 Enter 把摊位接回来，
+	// 卖完 / 收摊才真正撤掉（vendorOfflineRemove）。摊位是内存态，服务器重启会丢（道具与宠物在登出存档里，不损失）。
+	if e.stall != nil {
+		w.buyingClear(e) // 它正在看别人的摊就先放下
+		w.leaveParty(e, true)
+		if o := w.followPetOf(e); o != nil {
+			w.pickupFollowPet(e, o)
+		}
+		e.client = nopClient{} // 离线摊主没有连线：Send 全部无害，sysMsg 之类的照发不炸
+		if b := e.stall.who; b != nil { // 正在看摊的买家：放下（不通知的话它头上一直挂着"交易中"）
+			e.stall.who, b.buying = nil, nil
+			b.client.Send(&proto.VendorClose{})
+			w.sysMsg(b, "店家暂时离开了，可以重新打开摊位。", colorYellow)
+			w.broadcastMark(b)
+		}
+		e.buying = nil
+		w.vendorOffline[e.id] = e
+		w.removeFromFloor(e) // 人下线，地上的摊位实体（e.stall.ent）留在原地
+		delete(w.players, e.id)
+		w.notifyLoginLogout(e, false)
+		w.save(e)
+		w.saveProgress(e)
+		w.log.Info("离线摆摊", "char", e.name, "floor", e.stall.ent.floor, "x", e.stall.ent.x, "y", e.stall.ent.y)
+		return
+	}
 	w.dropItemsAtLogout(e)
 	w.leaveParty(e, true) // _CHAR_logout：CHAR_DischargeParty
 	if o := w.followPetOf(e); o != nil {
@@ -475,8 +504,9 @@ func (w *World) Move(charID, x, y, dir int) {
 		if e == nil {
 			return
 		}
-		if e.fight != nil || e.watch != nil || e.isFollower() || e.trade != nil || e.stall != nil || e.buying != nil {
-			// 战斗中（含观战）不能走；队员不能自己走（CHAR_walk_init 只收转身）；交易中不能走；摆摊中、看别人的摊位时也不能走（iOnStreetVendor）
+		if e.fight != nil || e.watch != nil || e.isFollower() || e.trade != nil || e.buying != nil {
+			// 战斗中（含观战）不能走；队员不能自己走（CHAR_walk_init 只收转身）；交易中不能走；看别人的摊位时不能走（iOnStreetVendor）。
+			// 摆摊中可以走（H5 改：摆摊不固定人物，摊位名记号跟着人走，买家追到面前照常买）；开打时 joinRoom 会先收摊。
 			e.client.Send(&proto.PosCorrect{X: e.x, Y: e.y, Dir: e.dir})
 			return
 		}
@@ -591,6 +621,13 @@ func (w *World) Talk(charID, npcID int) {
 			if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
 				w.face(p, n)
 				w.petTalk(p, n, "")
+			}
+			return
+		}
+		if n != nil && n.kind == "vendor" && !p.busy() { // 点地上的摊位实体：照摆摊钮处理（vendorOpen 面前扫描会找到它，H5 改）
+			if max(abs(n.x-p.x), abs(n.y-p.y)) <= 1 {
+				w.face(p, n)
+				w.vendorOpen(p)
 			}
 			return
 		}

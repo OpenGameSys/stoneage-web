@@ -1,6 +1,7 @@
 package world
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -27,10 +28,13 @@ func TestStreetVendor(t *testing.T) {
 	}
 	petSlot := givePet(t, w, sid, petEnemy(t, g, 1), 5)
 	var slot int
+	ctx := context.Background()
+	db.AddPoints(ctx, b.AccountID, 1000) // 买家账号给 1000 积分（摆摊用积分交易）
+	db.AddPoints(ctx, s.AccountID, 0)
 	w.Do(func() {
 		se, be := w.players[sid], w.players[bid]
 		slot = w.addItem(se.inv, &Item{ID: itemID})
-		se.char.Gold, be.char.Gold = 0, 1000
+		se.char.Gold, be.char.Gold = 0, 0
 		w.placeOnFloor(be, se.floor, se.x+1, se.y, 1) // 买家站在店家 +x 那一格、面向店家（MOVE[1] = (-1, 0)）
 	})
 	cls.take()
@@ -42,12 +46,12 @@ func TestStreetVendor(t *testing.T) {
 	w.Vendor(sid, "set", "测试摊", []int{0, 1}, []int{slot, petSlot}, []int{100, 200})
 	var stall *vendorStall
 	var markV string
-	w.Do(func() { se := w.players[sid]; stall = se.stall; markV = se.mark().Vendor })
-	if stall == nil || len(stall.entries) != 2 || stall.title != "[石]测试摊" {
+	w.Do(func() { se := w.players[sid]; stall = se.stall; markV = se.stall.ent.mark().Vendor }) // 摊位名画在地上的摊位实体上（人可以走开）
+	if stall == nil || len(stall.entries) != 2 || stall.title != "[积分]测试摊" {
 		t.Fatalf("应开张两项：%+v（%s）", stall, fmtMsgs(cls.take()))
 	}
-	if markV != "[石]测试摊" {
-		t.Errorf("头上应有摊位名：%s", markV)
+	if markV != "[积分]测试摊" {
+		t.Errorf("摊位实体应带摊位名：%s", markV)
 	}
 	if mk, ok := find[*proto.ObjMark](clb.take()); !ok || mk.Vendor == "" {
 		t.Error("附近的人应收到摊位名的记号")
@@ -72,8 +76,11 @@ func TestStreetVendor(t *testing.T) {
 	}
 	w.Do(func() {
 		se, be := w.players[sid], w.players[bid]
-		if be.char.Gold != 700 || se.char.Gold != 300 {
-			t.Errorf("钱应换手：买家 %d 店家 %d", be.char.Gold, se.char.Gold)
+		if n, _ := db.GetPoints(ctx, b.AccountID); n != 700 {
+			t.Errorf("买家账号应扣到剩 700 积分：%d", n)
+		}
+		if n, _ := db.GetPoints(ctx, s.AccountID); n != 300 {
+			t.Errorf("店家账号应收到 300 积分：%d", n)
 		}
 		if se.inv[slot] != nil || se.pets.Pets[petSlot] != nil {
 			t.Error("店家的道具与宠物应已卖出")
@@ -87,7 +94,7 @@ func TestStreetVendor(t *testing.T) {
 		if !got || be.pets.freeCount() != PetSlots-1 {
 			t.Errorf("买家应拿到道具与宠物：%v %d", got, be.pets.freeCount())
 		}
-		if !w.vendorSoldOut(se) {
+		if !w.vendorSoldOut(se.stall) {
 			t.Error("应卖完")
 		}
 	})
@@ -155,15 +162,15 @@ func TestStreetVendorLimits(t *testing.T) {
 	var x, y int
 	w.Do(func() {
 		se := w.players[sid]
-		if se.stall == nil || se.stall.title != "[石]欢迎光临!!" {
+		if se.stall == nil || se.stall.title != "[积分]欢迎光临!!" {
 			t.Fatalf("空标题应是欢迎光临：%+v", se.stall)
 		}
 		x, y = se.x, se.y
 	})
 	cls.take()
 	w.Move(sid, x, y, 0)
-	if _, ok := find[*proto.PosCorrect](cls.take()); !ok {
-		t.Error("摆着摊时不能走动")
+	if _, ok := find[*proto.PosCorrect](cls.take()); ok {
+		t.Error("摆着摊时应能走动（H5 改：摆摊不固定人物）")
 	}
 	w.Do(func() {
 		w.placeOnFloor(w.players[sid], w.players[sid].floor, x, y, 0)
@@ -272,4 +279,93 @@ func TestBusPathsContiguous(t *testing.T) {
 	if jumps > 0 {
 		t.Errorf("有 %d 处同层路线不相邻", jumps)
 	}
+}
+
+// 离线摆摊：开张的角色下线后摊位留在地图上，买家照常买，货款进账号积分；摊主上线把摊位接回来。
+func TestStreetVendorOffline(t *testing.T) {
+	w, db, g := setup(t)
+	s, cls := petOwner(t, w, db, "离线店家", 10, 60)
+	b, clb := petOwner(t, w, db, "买家", 10, 60)
+	sid, bid := int(s.ID), int(b.ID)
+	itemID := 0
+	for id, def := range g.Items {
+		if !def.VanishDrop && def.MaxPile <= 1 && def.Type == data.ItemOther && def.Name != "" {
+			itemID = id
+			break
+		}
+	}
+	var slot int
+	ctx := context.Background()
+	db.AddPoints(ctx, b.AccountID, 500)
+	w.Do(func() {
+		se, be := w.players[sid], w.players[bid]
+		slot = w.addItem(se.inv, &Item{ID: itemID})
+		w.placeOnFloor(be, se.floor, se.x+1, se.y, 1)
+	})
+	cls.take()
+	clb.take()
+	w.Vendor(sid, "open", "", nil, nil, nil)
+	cls.take()
+	w.Vendor(sid, "set", "离线摊", []int{0}, []int{slot}, []int{300})
+	cls.take()
+	w.Do(func() { // 开张确认
+		if w.players[sid].stall == nil {
+			t.Fatal("应开张")
+		}
+	})
+	// 摊主下线：摊位应该留在地图上
+	w.Leave(sid, cls)
+	w.Do(func() {
+		if w.players[sid] != nil {
+			t.Error("下线后不应还在 players 里")
+		}
+		off, ok := w.vendorOffline[sid]
+		if !ok || off.stall == nil {
+			t.Fatal("下线后应有离线摊位")
+		}
+	})
+	// 买家照常看到并买下
+	w.Vendor(bid, "open", "", nil, nil, nil)
+	list, ok := find[*proto.VendorList](clb.take())
+	if !ok || len(list.Entries) != 1 || list.Seller != "离线店家" {
+		t.Fatalf("买家应看到离线摊位：%+v", list)
+	}
+	w.Vendor(bid, "buy", "", nil, []int{0}, nil)
+	msgs := clb.take()
+	if !strings.Contains(fmtMsgs(msgs), "买下了") {
+		t.Error("买家应收到买下的讯息")
+	}
+	if n, _ := db.GetPoints(ctx, b.AccountID); n != 200 {
+		t.Errorf("买家账号应扣到剩 200 积分：%d", n)
+	}
+	if n, _ := db.GetPoints(ctx, s.AccountID); n != 300 {
+		t.Errorf("离线店家账号应收到 300 积分：%d", n)
+	}
+	w.Do(func() {
+		if _, ok := w.vendorOffline[sid]; ok {
+			t.Error("卖完后离线摊位应撤掉")
+		}
+	})
+	// 摊主上线：没有摊位了（卖完了），东西也已存档
+	c2, err := db.GetCharacter(ctx, s.AccountID, int64(sid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl2 := &fakeClient{}
+	w.Enter(c2, cl2)
+	w.Do(func() {
+		se := w.players[sid]
+		if se.stall != nil {
+			t.Error("卖完后上线不应还有摊位")
+		}
+		got := false
+		for _, it := range se.inv {
+			if it == nil {
+				got = true
+			}
+		}
+		if !got {
+			t.Error("卖出的道具应已从存档拿掉")
+		}
+	})
 }

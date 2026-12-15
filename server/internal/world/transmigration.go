@@ -604,6 +604,7 @@ func (w *World) petReborn(p *entity, pet *Pet, temp *data.EnemyTemp, work [4]int
 	pet.Vital, pet.Str, pet.Tgh, pet.Dex = temp.InitNum*work[0], temp.InitNum*work[1], temp.InitNum*work[2], temp.InitNum*work[3]
 	pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
 	pet.Level, pet.Exp, pet.Slot = 1, 0, 7
+	pet.GetLevel = 1 // 实际成长按转生后的 1 级算起（Born 也重记了，分母要一致）
 	pet.Owner = p.char.ID
 	pet.Trans++
 	pet.HP = w.petMaxHP(pet)

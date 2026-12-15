@@ -239,6 +239,10 @@ func (w *World) npcEnemyEncount(p, n *entity, mode int) {
 		w.npcEnemySay(p, n, "alreadymsg")
 		return
 	}
+	if npcArgNum(arg, "noclone") == 1 && w.partyClones(p) != nil { // 楼层挑战（noclone:1）：带着强力伴侣不能开打
+		w.npcSayParty(p, n, "带着强力伴侣不能挑战楼层，请先收回后再来。")
+		return
+	}
 	if msg, ok := data.ArgField(arg, "askbattlemsg1"); ok {
 		// 第 2..6 行没有的也补一个换行；原版缓冲 512 字节，超过时什么都不做（"buffer over"）
 		var sb strings.Builder
@@ -273,6 +277,10 @@ func (w *World) npcEnemyReply(p, n *entity, win *npcWindow, button int, _ string
 	}
 	if npcArgNum(arg, "onebattle") == 1 && w.npcEnemyBusy(n) {
 		w.npcEnemySay(p, n, "alreadymsg")
+		return
+	}
+	if npcArgNum(arg, "noclone") == 1 && w.partyClones(p) != nil { // 确认后再查一次：弹窗期间召唤的也拦住
+		w.npcSayParty(p, n, "带着强力伴侣不能挑战楼层，请先收回后再来。")
 		return
 	}
 	w.npcEnemyBattleIn(p, n)
@@ -542,7 +550,7 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		return
 	}
 	if npcArgNum(arg, "towerclear") == 1 { // 楼层挑战的最终守卫：打赢才有领奖资格（tower.go）
-		w.towerClear(p)
+		w.towerClear(p, members) // 组队打的每人都有资格（原来只记发起人，队友领不到奖）
 	}
 	if !newType {
 		fl, _ := data.ArgField(arg, "warpfl")

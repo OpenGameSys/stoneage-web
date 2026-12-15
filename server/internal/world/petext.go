@@ -42,7 +42,12 @@ func (w *World) petExt(p *Pet) proto.PetExt {
 	}
 	x.Std = t.Base[:]
 	// 捕获时的体腕耐敏：新抓的宠物记在 Born；旧存档没有，按成长率 + 平均 2.5 点随机推算
+	// 转生过的宠物 Born 是转生后 1 级的数值（petReborn 重记），实际成长也从 1 级起算——
+	// 旧存档转生时没重置 GetLevel（已修），这里按 Trans>0 且 Born 存在时把分母的起点压回 1 级，口径一致。
 	getLv := max(1, p.GetLevel)
+	if p.Trans > 0 && p.Born != nil {
+		getLv = 1
+	}
 	grow0 := float64((getLv-1)*t.LvUpPoint + t.InitNum)
 	var born [4]float64
 	for k := range born {

@@ -221,6 +221,7 @@ export interface BattleHost {
   place(): [number, number, number]; // 楼层、x、y（自动抓宠在楼层 500 的部分区域不动作）
   finish(end: S2CBattleEnd | null): void; // 战斗画面结束，回到地图（结果窗口画在地图上）
   quick(): boolean;         // 快速战斗：不画战斗画面（quickFrame），开战时决定
+  towerFloor?(): boolean;   // 在刷楼（楼层挑战）里：开场画"刷楼不允许快速战斗"横幅
   names(): boolean;         // F11：头顶名字（BattleNameDisp）
   autoEncount(): boolean;   // 自动遇敌开着没有（右下角恶魔宝石的亮 / 灰）
   setAutoEncount(on: boolean): void;
@@ -274,6 +275,7 @@ export class BattleScreen {
   private helpFlag = false;
   pvp = false; // DuelFlag：决斗
   private event = false; // eventEnemyFlag：NPC 开的战斗（智能战斗不考虑逃跑）
+  private towerFloor = false; // 刷楼（楼层挑战 40001..40010）：开场画"刷楼不允许快速战斗"横幅（main.ts 传进来）
   private aiKey = ""; private aiPetKey = ""; // 智能战斗这回合选的行动（学习用）
   private endIdleAt = 0;
   // 快速战斗（额外新功能）：不切到战斗画面，排队的动画用快进的时钟一口气播完（只为了照样更新 HP、倒下、捕获等状态），
@@ -314,6 +316,7 @@ export class BattleScreen {
     if (this.watch) { this.sent = true; this.petSent = true; }
     this.pvp = m.pvp;
     this.event = m.event;
+    this.towerFloor = host.towerFloor?.() ?? false;
     this.turnMs = m.turnTime;
     speedMul = m.speed > 0 ? Math.max(0.25, Math.min(16, m.speed / 100)) : 1;
     this.missileSpeed = m.missileSpeed > 0 ? Math.max(0.25, Math.min(4, m.missileSpeed / 100)) : 1; // rules.missileSpeed：飞行物速度（1 是原版）
@@ -1292,6 +1295,11 @@ export class BattleScreen {
     if (this.surprise && this.turns === 0) {
       ui.window(304, 252, 3, 2);
       ui.text(304 + 38, 252 + 40, this.surprise === 2 ? " 遭敌偷袭 " : "出其不意的攻击", FONT.WHITE);
+    }
+    // 刷楼（楼层挑战）不允许快速战斗：进战斗画面的开头几秒在上方挂一条横幅（聊天栏提示会被战斗画面盖住）
+    if (this.towerFloor && performance.now() - this.startAt < 4000) {
+      ui.box(400 - 140, 34, 400 + 140, 58, "rgba(0,0,0,0.7)", true);
+      ui.texts.push({ x: 400, y: 40, text: "刷楼不允许快速战斗", color: FONT.RED, align: "center" });
     }
     if (this.menuAt > 0 && !this.end) this.menu(now);
     if (this.petMenuAt > 0 && !this.petSent && !this.end) this.petMenu(now);

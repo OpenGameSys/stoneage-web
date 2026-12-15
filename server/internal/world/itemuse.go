@@ -558,6 +558,7 @@ func (w *World) tickPlayers() {
 		if w.ticks%2 == 0 {
 			w.tickPig(e, false)
 			w.tickDueItems(e) // 限时道具到期回收（不频繁，跟着同一拍查）
+			w.tickHeal(e)     // 额外新功能：野外自动回满（10 秒一拍，战斗中不管）
 		}
 		if w.ticks%12 == 0 {
 			w.tickPig(e, true)
@@ -597,6 +598,51 @@ func (w *World) tickDueItems(e *entity) {
 	if changed {
 		w.itemsChanged(e)
 	}
+}
+
+// tickHeal 是额外新功能：野外地图上站着的人（含强力伴侣），人物、宠物、复制体没满血时自动全部回满并提示。
+// 战斗中不管；有遇敌区域才算野外（stayEncountTick 同款判定）。HP=-1 是满血约定。
+func (w *World) tickHeal(e *entity) {
+	if e.fight != nil || w.game.Battle == nil {
+		return
+	}
+	if w.game.Battle.AreaAt(e.floor, e.x, e.y) == nil {
+		return
+	}
+	full := func(who *entity) bool {
+		maxHP, maxMP := w.maxHPMP(who)
+		if who.char.HP != -1 && who.char.HP != maxHP || who.char.MP != maxMP {
+			return false
+		}
+		for _, p := range who.pets.Pets {
+			if p != nil && p.HP != w.petMaxHP(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if full(e) {
+		for _, c := range w.partyClones(e) {
+			if full(c) {
+				continue
+			}
+			_, maxMP := w.maxHPMP(c)
+			c.char.HP, c.char.MP = -1, maxMP
+			w.healPets(c)
+			w.sendStatus(c)
+			w.saveProgress(c)
+		}
+		return // 自己（含宠物）都满血，只补强力伴侣，不提示
+	}
+	w.healAll(e)
+	for _, c := range w.partyClones(e) {
+		_, maxMP := w.maxHPMP(c)
+		c.char.HP, c.char.MP = -1, maxMP
+		w.healPets(c)
+		w.sendStatus(c)
+		w.saveProgress(c)
+	}
+	w.sysMsg(e, "野外休整：你和强力伴侣已经恢复满血。", colorYellow)
 }
 
 // stayEncountTick 每 8 秒（stayEncountInterval）：CHAR_BattleStayLoop——开着原地遇敌（恶魔宝石 /

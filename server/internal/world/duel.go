@@ -132,9 +132,11 @@ func (w *World) startDuel(c0, c1 *entity) bool {
 	w.battleSeq++
 	room := &battleRoom{b: b, started: now, no: w.battleSeq, pvp: true}
 	for i, m := range w.battleMembers(c0) {
+		w.vendorClear(m) // H5 改：开打先收摊（同 fight.go）
 		w.joinRoom(room, m, i)
 	}
 	for i, m := range w.battleMembers(c1) {
+		w.vendorClear(m)
 		w.joinRoom(room, m, battle.SideOffset+i)
 	}
 	b.CanCapture = func(a, d *battle.Fighter) bool { return false }

@@ -424,7 +424,10 @@ const app: App = {
       field.target = null;
       back.autoTaskPause?.(); // 自动任务：战斗开始记下在找谁，打完接着走（不然寻路被打断后就站住不动了）
       // 快速战斗：留在地图画面、音乐不换，BattleScreen 只在背后跑（quickFrame）
-      const quick = settings.quickBattle && !m.watch && !m.pvp; // 观战一定看画面；玩家决斗（PK）也一定看画面，不走快速战斗
+      // 刷楼（楼层挑战 40001..40010）不允许快速战斗：一定看画面（H5 改，防止刷楼无脑秒通）
+      const towerFloor = field.floor >= 40001 && field.floor <= 40010;
+      if (towerFloor && settings.quickBattle && !m.watch && !m.pvp) chat("刷楼不允许快速战斗。", FONT.RED);
+      const quick = settings.quickBattle && !m.watch && !m.pvp && !towerFloor; // 观战一定看画面；玩家决斗（PK）也一定看画面，不走快速战斗
       // 遇敌：SE 215，地图音乐马上停（不淡出），记下来打完再从头播；环境音停掉
       const fieldBgm = audio.currentBgm, bgm = battleBgm(m.pvp || m.event, field.floor, fieldBgm);
       if (!quick) {
@@ -449,6 +452,7 @@ const app: App = {
             chat(settings.autoBattle ? "开启自动攻击模式！" : "关闭自动攻击模式！", FONT.RED);
         },
         quick: () => quick,
+        towerFloor: () => towerFloor, // 刷楼：战斗画面开场画"不允许快速战斗"横幅
     names: () => settings.names,
         autoEncount: () => back.autoEncount(),
         setAutoEncount: (on) => { if (on !== back.autoEncount()) back.setAutoEncount(on); },
@@ -917,7 +921,7 @@ class FieldScreen implements Screen {
     if (keyPressed.has("Enter") && !modal && !this.input) this.openChatInput();
     // Ctrl+R：把上次密语的对象填进输入行（原版 chat.cpp 的 JOY_CTRL_R）
     if (keyPressed.has("Ctrl+r") && !modal && !this.input && lastTell) this.openChatInput(`/tell ${lastTell} `);
-    f.locked = this.menus.vendor.open || !!f.self?.vendor; // 摆着摊 / 看着摊位不能走（iOnStreetVendor）
+    f.locked = this.menus.vendor.open && this.menus.vendor.mode === "buy"; // H5 改：只有看着别人的摊不能走；摆摊可以走动（摊位记号跟着人走）
     f.wantDir = this.input || battle ? -1 : keyDir(); // 快速战斗中留在地图画面，但不能走
     // 自动遇敌是服务端的 stay 标记，客户端这边不用每帧做事
 
@@ -935,7 +939,7 @@ class FieldScreen implements Screen {
       // 单击：点到 NPC（或地上的宠物）就走过去说话，点地面就走到那一格（两次点击至少间隔 250ms，MOVE_CLICK_WAIT_TIME）
       this.moveTick = now;
       const npc = f.actorAt(mouse.x, mouse.y);
-      if (npc && (npc.kind === "npc" || npc.kind === "pet")) { this.talkTarget = npc.id; f.target = [npc.x, npc.y]; } // 地上的宠物也能点来说话（PET_Talkfunc）
+      if (npc && (npc.kind === "npc" || npc.kind === "pet" || npc.kind === "vendor")) { this.talkTarget = npc.id; f.target = [npc.x, npc.y]; } // 地上的宠物也能点来说话（PET_Talkfunc）；摊位实体点了按摆摊处理
       else { this.talkTarget = null; f.target = grid; }
     }
     // 地上的东西：滑鼠停着时下方显示名字（道具名、"N Stone"、宠物"名字  Lv：N"）

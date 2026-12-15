@@ -24,7 +24,7 @@ var manorTable = [4]struct {
 
 const (
 	fmPointFame = 100000 // _FM_POINT_APPLY_FAME：家族声望 1000（内部值）才能申请
-	fmPointJoin = 10     // AC：正式族人 10 人才能申请
+	// fmPointJoin = 10     // AC：正式族人 10 人才能申请（已放开：一个人也能申请）
 )
 
 // fmSetPoint 是 FAMILY_SetPoint（P|编号|村|东|南）与 AC 的 ACSetFMPoint：族长申请空的庄园。
@@ -50,8 +50,6 @@ func (w *World) fmSetPoint(e *entity, f []string) {
 		w.fmMessage(e, "\n申请家族失败！")
 	case fam.manors[i].Owner > 0:
 		w.fmMessage(e, "\n家族据点已经有家族在使用中罗！")
-	case fm.joinNum() < fmPointJoin:
-		w.fmMessage(e, "\n您的家族人数未达申请标准唷！")
 	default:
 		w.claimManor(fm, i)
 		w.fmMessage(e, "\n申请家族据点ＯＫ！")
