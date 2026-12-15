@@ -12,7 +12,7 @@
 // 每回合服务端给出按速度排好的行动列表（BattleTurn），这里按顺序播放：
 // 攻击者走到目标面前 → 攻击动画 → 在动画的命中帧（事件 10000..10099）让目标受伤 / 闪避 → 走回原位；连击时中途不走回去。
 
-import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
+import { ANIM, blendFrames, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
 import { battleItems } from "./items.ts";
@@ -120,6 +120,7 @@ class Fighter {
   private onHit: (() => void) | null = null; private hitDone = false;
   private lastFrame = -1;
   private lastAct: AnimAction | null = null; // lastFrame 是哪个动作的
+  blendNext: { frame: [number, number, number, number]; w: number } | null = null; // 补间：下一帧与权重（frame() 里算好）
   hitMarker = 10000; // 这次攻击动画的命中帧记号（ATR_HIT，挨打的声音按它选）
   private pauseAt = 0; private pauseMs = 0; // hit stop：攻击动画在命中帧定住几帧（oft.cpp case 2 的 ATR_HIT_STOP）
   /** 动画在 now 这一刻定住 ms 毫秒，之后从定住的那一格接着播 */
@@ -188,6 +189,9 @@ class Fighter {
       }
     }
     const [img, fx, fy] = act.frames[idx];
+    // 关键帧补间：算下一帧与权重，绘制处叠一层半透明帧
+    const [_, i1, w] = blendFrames(act, ms, Math.max(0, now - this.actAt), this.loop);
+    this.blendNext = w > 0 && i1 !== idx && act.frames[i1][0] >= 0 ? { frame: act.frames[i1], w } : null;
     return img < 0 ? null : [img, fx, fy];
   }
 }
@@ -1396,6 +1400,11 @@ export class BattleScreen {
       }
       const e = assets.image(fr[0]);
       const shake = now < a.shakeUntil ? (Math.floor(now / FRAME) % 2 ? 4 : -4) : 0; // case 11：以 4 像素幅度来回抖
+      // 关键帧补间：先画下一帧（低透明度），当前帧画在上面——两帧淡入淡出的过渡
+      if (a.blendNext) {
+        const b = a.blendNext;
+        ui.image(b.frame[0], a.x + b.frame[1] + shake, a.y + b.frame[2], undefined, true, true, b.w);
+      }
       ui.image(fr[0], a.x + fr[1] + shake, a.y + fr[2], undefined, true);
       // 图像或它所在的图集页没就绪（转场、显存预算把页释放了又重拉）时 ui.image 会静默不画：
       // 画"？"占位，不然就是能打能挨打却看不见的"空气怪"，也没有热区可以点选目标

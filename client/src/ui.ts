@@ -123,7 +123,7 @@ export class Ui {
    * rawIndex 为 true 时 num 直接是图像索引（动画帧）。给了 id 就参与命中，返回是否悬停。
    * 悬停时照原版 HitMouseCursor（hitFlag 2）在图外围 2 像素画闪烁的框；highlight 为 false 相当于 hitFlag 1。
    */
-  image(num: number, x: number, y: number, id?: string, rawIndex = false, highlight = true): boolean {
+  image(num: number, x: number, y: number, id?: string, rawIndex = false, highlight = true, alpha = 1): boolean {
     // 道具图标不是地图图号（自定义道具的图标号如 50048 不在图号表里），表里查不到就当图像索引用：
     // 图像索引里没有这张图时 image() 回 null，仍然什么都不画
     const idx = rawIndex || num >= 1000000 ? num : this.assets.tile(num) ?? num;
@@ -132,7 +132,7 @@ export class Ui {
     if (!e || e.page < 0) return false;
     const tex = this.assets.page(e.set, e.page);
     const qx = Math.round(x + e.ox), qy = Math.round(y + e.oy);
-    if (tex) this.quads.push({ tex, x: qx, y: qy, u: e.x, v: e.y, w: e.w, h: e.h });
+    if (tex) this.quads.push({ tex, x: qx, y: qy, u: e.x, v: e.y, w: e.w, h: e.h, alpha });
     if (id) {
       this.hits.push({ id, x1: qx, y1: qy, x2: qx + e.w, y2: qy + e.h });
       if (highlight) this.interactive.add(id);
@@ -180,8 +180,12 @@ export class Ui {
   }
 
   /** 画一个动画角色（原版 pattern()）。帧给出的是图像索引，不是地图图号 */
-  actor(a: { frameOf(assets: Assets, now: number, walking: boolean): [number, number, number] | null },
+  actor(a: { frameOf(assets: Assets, now: number, walking: boolean): [number, number, number] | null;
+             blendNext?: { frame: [number, number, number, number]; w: number } | null },
     x: number, y: number, now: number, walking: boolean) {
+    // 关键帧补间：下一帧低透明度垫底，当前帧画在上面
+    const b = a.blendNext;
+    if (b) this.image(b.frame[0], x + b.frame[1], y + b.frame[2], undefined, true, true, b.w);
     const f = a.frameOf(this.assets, now, walking);
     if (f) this.image(f[0], x + f[1], y + f[2], undefined, true);
   }

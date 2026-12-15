@@ -4,7 +4,7 @@
 //   方向 0..7 的格子位移 = moveAddTbl；0 朝下，2 朝左，4 朝上，6 朝右
 
 import { album } from "./album.ts";
-import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
+import { ANIM, blendFrames, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx } from "./audio.ts";
 import type { Connection } from "./net.ts";
 import type { ObjInfo, S2CEnterFloor, S2CMapData, NpcPos } from "./proto.gen.ts";
@@ -51,6 +51,7 @@ export class Actor {
   stepMs = STEP_MS;   // 这一步要走多久：自己走是 STEP_MS；服务端代走（别人、队员、巴士）按两步之间收到的间隔，走得才连贯
   lastMoveAt = 0;     // 上一次收到服务端代走的时刻
   moving(now: number) { return now - this.stepAt < this.stepMs; }
+  blendNext: { frame: [number, number, number, number]; w: number } | null = null; // 补间：下一帧与权重（frameOf 里算好）
 
   /** 这一帧变成当前帧时，帧事件 1..9999 是音效（pattern.cpp：play_se(SoundNo, 位置)），Field.build 按画面座标放出来 */
   se = 0;
@@ -114,6 +115,9 @@ export class Actor {
       this.frameSe(act);
     }
     const [img, fx, fy] = act.frames[this.frame];
+    // 关键帧补间：算下一帧与权重（elapsed 以 frameAt 为锚，与帧推进同源）
+    const [_, i1, w] = blendFrames(act, ms, now - this.frameAt, loop);
+    this.blendNext = w > 0 && i1 !== this.frame && act.frames[i1][0] >= 0 ? { frame: act.frames[i1], w } : null;
     return img < 0 ? null : [img, fx, fy];
   }
 }
@@ -722,18 +726,21 @@ export class Field {
       // ex 界面座标以 400 为中心：画面实际覆盖 −(W−800)/2 .. 800+(W−800)/2，容差 100 盖住宽图的超出部分
       if (ex < 400 - W / 2 - 100 || ey < -100 || ex > 400 + W / 2 + 100 || ey > H + 200) continue;
       const walking = a.moving(now) || (a === s && (this.wantDir >= 0 || this.target !== null));
-      const f = a.frameOf(this.assets, now, walking);
+      const f = a.kind === "vendor" ? null : a.frameOf(this.assets, now, walking); // 摊位实体（H5）：图号 0，不画本体只画招牌
       if (a.se) { sfx(a.se, ex); a.se = 0; }
       const q = f && this.imageQuad(f[0], ex + f[1], ey + f[2]);
       if (q) {
         const flat = a.kind === "item" || a.kind === "gold"; // 地上的道具与石币贴着地面，同一格的人画在它上面
         chars.push({ depth: ey + (flat ? 0 : 0.5), q, gx: Math.round(ax), gy: Math.round(ay), tx: 1, ty: 1 });
         if (a !== s) this.actorRects.push([a, q.x, q.y, q.x + q.w, q.y + q.h]);
+      } else if (a.kind === "vendor" && a !== s) {
+        // 摊位实体（H5）不画本体：给它一个脚点周围的点击矩形（招牌三件套的范围），点了走过去看摊
+        this.actorRects.push([a, ex - 40, ey - 100, ex + 40, ey + 20]);
       }
       let top = q ? q.y - 4 : ey - 70;
       if (a.vendor) top = Math.min(top, ey - 114); // 摆摊时名字挪到招牌上面
-      if (a.kind === "item" || a.kind === "gold") continue; // 地上的道具与石币不标名字，滑鼠停着时显示在下方
-      if (a === s || this.showNames) labels.push({ x: ex, y: top, text: a.name, color: a === s ? "#ffe680" : a.kind === "npc" ? "#9fd3ff" : "#ffffff" });
+      if (a.kind === "item" || a.kind === "gold") continue; // 地上物不标名字
+      if (a.kind !== "vendor" && (a === s || this.showNames)) labels.push({ x: ex, y: top, text: a.name, color: a === s ? "#ffe680" : a.kind === "npc" ? "#9fd3ff" : "#ffffff" }); // 摊位实体不标名字（摊位名画在招牌上）
       // 家族名（character.cpp：别人的家族名在名字上方 13 像素，自己的不画）
       const fam = a !== s && a.family && this.showNames ? 16 : 0;
       if (fam) labels.push({ x: ex, y: top - fam, text: a.family, color: "#ffffff" });

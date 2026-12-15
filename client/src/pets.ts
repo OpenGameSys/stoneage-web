@@ -13,7 +13,7 @@
 // （档次、成长率、预计 / 实际每级成长、1 级推算值、抗性等，算法见 server/internal/world/petext.go）。
 
 import type { PetInfo, PetSkill, S2CPets } from "./proto.gen.ts";
-import { ANIM, findAction } from "./assets.ts";
+import { ANIM, blendFrames, findAction } from "./assets.ts";
 import { FONT, FONT_SIZE, SYS, InputBox, boxColor, measure, type Ui } from "./ui.ts";
 
 const CG = {
@@ -337,8 +337,15 @@ export class PetWindow {
     const act = def && findAction(def, this.dir, ANIM.STAND);
     if (!act || act.frames.length === 0) return;
     const ms = Math.max(1, act.ticks) * (1000 / 60);
-    const [img, fx, fy] = act.frames[Math.floor((now - this.animAt) / ms) % act.frames.length];
+    const i0 = Math.floor((now - this.animAt) / ms) % act.frames.length;
+    const [img, fx, fy] = act.frames[i0];
     if (img < 0) return;
+    // 关键帧补间（宠物窗口）：下一帧低透明度垫底
+    const [_, i1, w] = blendFrames(act, ms, now - this.animAt, true);
+    if (w > 0 && i1 !== i0 && act.frames[i1][0] >= 0) {
+      const bf = act.frames[i1];
+      ui.image(bf[0], px + bf[1], py + bf[2], undefined, true, false, w);
+    }
     if (ui.image(img, px + fx, py + fy, "pet-anim", true, false) && ui.clicked("pet-anim")) { this.dir = (this.dir + 1) % 8; this.animAt = now; }
   }
 

@@ -5,7 +5,7 @@ import type { Renderer, Texture } from "./renderer.ts";
 import { initResCache, resFetch } from "./rescache.ts";
 
 export interface ImageEntry { set: number; page: number; x: number; y: number; w: number; h: number; ox: number; oy: number; }
-export interface AnimAction { dir: number; type: number; ticks: number; freeze?: number; frames: [number, number, number, number][]; }
+export interface AnimAction { dir: number; type: number; ticks: number; freeze?: number; frames: [number, number, number, number][]; blend?: boolean; }
 export interface AnimDef { id: number; actions: AnimAction[]; pages: string[]; }
 
 export const ANIM = { ATTACK: 0, DAMAGE: 1, DEAD: 2, STAND: 3, WALK: 4, HAND: 6, GUARD: 10, THROW: 12 }; // loadsprbin.h ANIM_LIST
@@ -68,6 +68,7 @@ export class Assets {
   private index: DataView | null = null;
   private imgChunks = new Map<number, [number, number]>(); // 块号 → [偏移, 个数]
   private animAt = new Map<number, number>();              // 动画编号 → 偏移
+  private keyframeAnims = new Set<number>();               // 关键帧补间形象（manifest.keyframeAnims），anim/<id>.json 覆盖索引版
   private corePages: [number, number][] = [];
   // 显存：每帧 tick() 一次；超过预算就把 120 帧（约 2 秒）没用过的页释放，从最久没用的开始
   private frameNo = 0;
@@ -90,6 +91,7 @@ export class Assets {
       if (r[4] % 100 !== 0 && Math.floor(r[4] / 100) === 3) this.tileFlat.add(r[0]);
     }
     this.renderer.setPalette(await this.renderer.loadTexture(this.root + "palettes.png", false));
+    for (const id of this.manifest.keyframeAnims ?? []) this.keyframeAnims.add(id);
     try { await this.loadIndex(progress); } catch (e) { console.warn("没有二进制索引，改用逐个 JSON", e); this.index = null; }
   }
 
@@ -166,7 +168,8 @@ export class Assets {
     const chunk = this.chunks.get(c);
     if (chunk === undefined) {
       this.chunks.set(c, null);
-      this.load(resFetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.json()).then((j) => { this.chunks.set(c, j.img); }));
+      // Blob 没有 .json()（只有 Response 有），统一 text() 再 parse
+      this.load(resFetch(`${this.root}images/${String(c).padStart(4, "0")}.json`).then((r) => r.text()).then((s) => JSON.parse(s)).then((j) => { this.chunks.set(c, j.img); }));
       return null;
     }
     if (chunk === null) return null;
@@ -259,10 +262,17 @@ export class Assets {
       const def = o === undefined ? null : this.decodeAnim(o);
       this.anims.set(id, def);
       if (def) for (const p of def.pages) { const [s, n] = p.split("/"); this.page(SETS.indexOf(s), Number(n)); }
+      // 关键帧补间形象：anim/<id>.json 里带 blend 标志的动画表覆盖二进制索引版本（hashes 清单里没有的文件每次都走网络，量小无所谓）
+      if (def && this.keyframeAnims.has(id)) {
+        this.load(resFetch(`${this.root}anim/${id}.json`).then((r) => r.text()).then((s) => JSON.parse(s)).then((j: AnimDef) => {
+          this.anims.set(id, j);
+          for (const p of j.pages) { const [s, n] = p.split("/"); this.page(SETS.indexOf(s), Number(n)); }
+        }));
+      }
       return def;
     }
     this.anims.set(id, null);
-    this.load(resFetch(`${this.root}anim/${id}.json`).then((r) => r.json()).then((j: AnimDef) => {
+    this.load(resFetch(`${this.root}anim/${id}.json`).then((r) => r.text()).then((s) => JSON.parse(s)).then((j: AnimDef) => {
       this.anims.set(id, j);
       for (const p of j.pages) { const [s, n] = p.split("/"); this.page(SETS.indexOf(s), Number(n)); }
     }));
@@ -296,4 +306,22 @@ export class Assets {
 export function findAction(def: AnimDef, dir: number, type: number): AnimAction | undefined {
   return def.actions.find((a) => a.dir === dir && a.type === type)
     ?? def.actions.find((a) => a.dir === dir && a.type === ANIM.STAND) ?? def.actions[0];
+}
+
+/**
+ * 关键帧补间（blend 动作）：按已播放时间算出连续帧位置，返回 [当前帧下标, 下一帧下标, 下一帧权重]。
+ * 非补间动作（或权重落在整数帧上）返回 [i, i, 0]，消费方只画一帧。
+ * 用原先的“整数帧下标”语义：floor(time/ms) 与 frac。i1 环回循环（loop 动作）或夹在末帧。
+ */
+export function blendFrames(act: AnimAction, ms: number, elapsed: number, loop: boolean): [number, number, number] {
+  if (!act.blend || act.frames.length < 2) return [0, 0, 0];
+  const pos = elapsed / ms;
+  const i0 = Math.floor(pos);
+  const frac = pos - i0;
+  if (frac < 0.02 || frac > 0.98) return [i0, i0, 0]; // 几乎整帧：跳过叠加，省一半绘制
+  let i1: number;
+  if (loop) i1 = (i0 + 1) % act.frames.length;
+  else if (i0 >= act.frames.length - 1) return [act.frames.length - 1, act.frames.length - 1, 0];
+  else i1 = i0 + 1;
+  return [i0 % act.frames.length, i1, frac];
 }

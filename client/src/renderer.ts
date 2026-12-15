@@ -5,24 +5,25 @@
 // 非整数倍放大时既不糊也没有宽窄不一的像素；缩小时退化成双线性（近似面积平均），比浏览器把 800×600 的画布拉伸要清楚。
 
 export interface Texture { tex: WebGLTexture; indexed: boolean; w: number; h: number; }
-export interface Quad { tex: Texture; x: number; y: number; u: number; v: number; w: number; h: number; }
+export interface Quad { tex: Texture; x: number; y: number; u: number; v: number; w: number; h: number; alpha?: number; }
 
 import { resFetch } from "./rescache.ts";
 
 const VS = `#version 300 es
-in vec2 aPos; in vec2 aUv; out vec2 vUv; uniform vec2 uView;
-void main(){ vUv = aUv; gl_Position = vec4(aPos / uView * vec2(2.,-2.) + vec2(-1.,1.), 0., 1.); }`;
+in vec2 aPos; in vec2 aUv; in float aAlpha; out vec2 vUv; out float vAlpha; uniform vec2 uView;
+void main(){ vUv = aUv; vAlpha = aAlpha; gl_Position = vec4(aPos / uView * vec2(2.,-2.) + vec2(-1.,1.), 0., 1.); }`;
 const FS_I8 = `#version 300 es
-precision highp float; in vec2 vUv; out vec4 o;
+precision highp float; in vec2 vUv; in float vAlpha; out vec4 o;
 uniform highp usampler2D uPage; uniform sampler2D uPal; uniform int uRowA, uRowB; uniform float uMix;
 void main(){
   uint idx = texelFetch(uPage, ivec2(vUv), 0).r;
   if (idx == 0u) discard;
   o = mix(texelFetch(uPal, ivec2(int(idx), uRowA), 0), texelFetch(uPal, ivec2(int(idx), uRowB), 0), uMix);
+  o.a *= vAlpha;
 }`;
 const FS_RGBA = `#version 300 es
-precision highp float; in vec2 vUv; out vec4 o; uniform sampler2D uPage;
-void main(){ vec4 c = texelFetch(uPage, ivec2(vUv), 0); if (c.a == 0.) discard; o = c; }`;
+precision highp float; in vec2 vUv; in float vAlpha; out vec4 o; uniform sampler2D uPage;
+void main(){ vec4 c = texelFetch(uPage, ivec2(vUv), 0); if (c.a == 0.) discard; o = vec4(c.rgb, c.a * vAlpha); }`;
 
 const SCENE_H = 600;                 // 场景逻辑高度（界面座标）
 const SCENE_MIN_W = 800;             // 逻辑宽度下限（原版画面）
@@ -43,7 +44,7 @@ void main(){
   o = vec4(texture(uTex, p / uSize).rgb, 1.);
 }`;
 
-const FLOATS_PER_QUAD = 24; // 两个三角形 × 3 顶点 × (x, y, u, v)
+const FLOATS_PER_QUAD = 30; // 两个三角形 × 3 顶点 × (x, y, u, v, alpha)
 
 interface Prog { p: WebGLProgram; vao: WebGLVertexArrayObject; uView: WebGLUniformLocation | null; uPage: WebGLUniformLocation | null;
   uPal: WebGLUniformLocation | null; uRowA: WebGLUniformLocation | null; uRowB: WebGLUniformLocation | null; uMix: WebGLUniformLocation | null; }
@@ -130,11 +131,13 @@ export class Renderer {
     const vao = gl.createVertexArray()!;
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    const aPos = gl.getAttribLocation(p, "aPos"), aUv = gl.getAttribLocation(p, "aUv");
+    const aPos = gl.getAttribLocation(p, "aPos"), aUv = gl.getAttribLocation(p, "aUv"), aAlpha = gl.getAttribLocation(p, "aAlpha");
     gl.enableVertexAttribArray(aPos);
-    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 20, 0);
     gl.enableVertexAttribArray(aUv);
-    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8);
+    gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 20, 8);
+    gl.enableVertexAttribArray(aAlpha);
+    gl.vertexAttribPointer(aAlpha, 1, gl.FLOAT, false, 20, 16);
     gl.bindVertexArray(null);
     const u = (n: string) => gl.getUniformLocation(p, n);
     return { p, vao, uView: u("uView"), uPage: u("uPage"), uPal: u("uPal"), uRowA: u("uRowA"), uRowB: u("uRowB"), uMix: u("uMix") };
@@ -242,13 +245,14 @@ export class Renderer {
     const v = this.verts;
     let o = 0;
     for (const q of quads) {
+      const a = q.alpha ?? 1;
       const x0 = q.x + off, y0 = q.y, x1 = q.x + off + q.w, y1 = q.y + q.h, u0 = q.u, v0 = q.v, u1 = q.u + q.w, v1 = q.v + q.h;
-      v[o] = x0; v[o + 1] = y0; v[o + 2] = u0; v[o + 3] = v0;
-      v[o + 4] = x1; v[o + 5] = y0; v[o + 6] = u1; v[o + 7] = v0;
-      v[o + 8] = x0; v[o + 9] = y1; v[o + 10] = u0; v[o + 11] = v1;
-      v[o + 12] = x1; v[o + 13] = y0; v[o + 14] = u1; v[o + 15] = v0;
-      v[o + 16] = x1; v[o + 17] = y1; v[o + 18] = u1; v[o + 19] = v1;
-      v[o + 20] = x0; v[o + 21] = y1; v[o + 22] = u0; v[o + 23] = v1;
+      v[o] = x0; v[o + 1] = y0; v[o + 2] = u0; v[o + 3] = v0; v[o + 4] = a;
+      v[o + 5] = x1; v[o + 6] = y0; v[o + 7] = u1; v[o + 8] = v0; v[o + 9] = a;
+      v[o + 10] = x0; v[o + 11] = y1; v[o + 12] = u0; v[o + 13] = v1; v[o + 14] = a;
+      v[o + 15] = x1; v[o + 16] = y0; v[o + 17] = u1; v[o + 18] = v0; v[o + 19] = a;
+      v[o + 20] = x1; v[o + 21] = y1; v[o + 22] = u1; v[o + 23] = v1; v[o + 24] = a;
+      v[o + 25] = x0; v[o + 26] = y1; v[o + 27] = u0; v[o + 28] = v1; v[o + 29] = a;
       o += FLOATS_PER_QUAD;
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
