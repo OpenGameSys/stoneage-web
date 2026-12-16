@@ -25,12 +25,12 @@ var mallGoods = map[int]mallItem{
 	2547:  {Price: 5, Coin: false, Pet: 2547, Name: "79级玛蕾菲雅（满成长）"}, // 宠物转生用：积分 5
 	// 高成长宠物系列（H5 扩展，2026-12-16）：79 级满属性发货（mallPet），成长标签是本体体感档位
 	33024: {Price: 1, Coin: false, Pet: 33024, Name: "影闪帖伊诺斯（79级满属性）"},
-	3104:  {Price: 12, Coin: false, Pet: 3104, Name: "6.0成长 水10 邦司凉朵"},
-	3102:  {Price: 15, Coin: false, Pet: 3102, Name: "6.0成长 火1风9 斑尼迪克"},
-	2546:  {Price: 18, Coin: false, Pet: 2546, Name: "6.2成长 火5风5 六转机械人龙"},
-	18049: {Price: 25, Coin: false, Pet: 18049, Name: "6.4成长 风10 风暴"},
-	20025: {Price: 35, Coin: false, Pet: 20025, Name: "6.5成长 地5水5 Rebirth艾迪希洛"},
-	1610:  {Price: 50, Coin: false, Pet: 1610, Name: "6.8成长 水10 佩鲁夏"},
+	3104:  {Price: 12, Coin: false, Pet: 3104, Lv: 1, Name: "6.0成长 水10 邦司凉朵"},
+	3102:  {Price: 15, Coin: false, Pet: 3102, Lv: 1, Name: "6.0成长 火1风9 斑尼迪克"},
+	2546:  {Price: 18, Coin: false, Pet: 2546, Lv: 1, Name: "6.2成长 火5风5 六转机械人龙"},
+	18049: {Price: 25, Coin: false, Pet: 18049, Lv: 1, Name: "6.4成长 风10 风暴"},
+	20025: {Price: 35, Coin: false, Pet: 20025, Lv: 1, Name: "6.5成长 地5水5 Rebirth艾迪希洛"},
+	1610:  {Price: 50, Coin: false, Pet: 1610, Lv: 1, Name: "6.8成长 水10 佩鲁夏"},
 	// PK 系列道具（名字 PK 开头的全部）：石币 0
 	2172: {Price: 0, Coin: true}, // PK用气力回复药（气 100）
 	2173: {Price: 0, Coin: true}, // PK用耐久力回复药（耐 800）
@@ -51,7 +51,8 @@ var mallGoods = map[int]mallItem{
 type mallItem struct {
 	Price int    // 价格（石币或积分）
 	Coin  bool   // true 石币、false 积分
-	Pet   int    // 非 0：买的是这个敌人编号的宠物（79 级满属性），不发道具
+	Pet   int    // 非 0：买的是这个敌人编号的宠物，不发道具
+	Lv    int    // 发货等级：0 是 79（玛蕾菲雅转生用），高成长宠系列是 1（玩家自己养）
 	Name  string // 商城的商品名（宠物没有 itemset6 的名字，提示与文案用）
 }
 
@@ -153,7 +154,7 @@ func (w *World) mallBuyPet(e *entity, g mallItem) {
 		w.sysMsg(e, "扣积分失败，稍后再试。", colorYellow)
 		return
 	}
-	pet := w.mallPet(g.Pet)
+	pet := w.mallPet(g.Pet, g.Lv)
 	if pet == nil {
 		w.sysMsg(e, "商品坏了，请联系管理员。", colorYellow)
 		w.db.AddPoints(context.Background(), e.char.AccountID, total) // 发不出货，退分
@@ -175,7 +176,7 @@ func (w *World) mallBuyPet(e *entity, g mallItem) {
 // （转生 petTransmigrate 要的等级）。最终数值固定（不逐级随机成长）：血 1400 / 攻 250 / 防 250 / 敏 189——
 // 内部值按 battle.Derive 反推（Vital 20264 / Str·Tgh 20026 / Dex 18900），每次卖出的都一样。
 // 转生公式 petTransAns 的五次方项：150/100=1.5 → 1.5⁵×1.3≈9.87，贡献 +9（成长 118 的只 +2）。
-func (w *World) mallPet(enemyID int) *Pet {
+func (w *World) mallPet(enemyID, lv int) *Pet {
 	en := w.game.Battle.Enemies[enemyID]
 	if en == nil || w.game.Battle.Temps[en.TempNo] == nil {
 		return nil
@@ -183,7 +184,18 @@ func (w *World) mallPet(enemyID int) *Pet {
 	pet := w.petFromEnemy(en)
 	pet.Alloc = [4]int{37, 37, 38, 38} // 喂满 25 条极品灵项链后的成长（总和 150）
 	pet.Rank = 5                       // petLevelUp 的最高倍率档（以后升级照旧按档次随机成长）
-	pet.Level = 79
+	if lv <= 0 {
+		lv = 79
+	}
+	pet.Level = lv
+	if lv == 1 { // 1 级发货：初值照原版公式 grow×Alloc（grow = InitNum），玩家从 1 级自己养（成长率与档次已给满）
+		grow := float64(w.game.Battle.Temps[en.TempNo].InitNum)
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = int(grow*float64(pet.Alloc[0])), int(grow*float64(pet.Alloc[1])),
+			int(grow*float64(pet.Alloc[2])), int(grow*float64(pet.Alloc[3]))
+		pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
+		pet.HP = w.petMaxHP(pet)
+		return pet
+	}
 	if pet.Level < len(w.game.Battle.LevelExp) {
 		pet.Exp = w.game.Battle.LevelExp[pet.Level]
 	}
