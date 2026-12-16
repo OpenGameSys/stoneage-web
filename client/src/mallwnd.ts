@@ -58,14 +58,17 @@ const POINT_PETS: [number, string, string][] = [
 const W = 9, H = 9; // 576×432（石币页 14 个商品：名字 + 效果说明 + 购买三列不重叠；积分页 4 个商品每个独占两行）
 const ROW = 20;
 
+const POINT_PAGE = 7; // 积分页每页商品数（每个占两行）；多了翻页
+
 export class MallWindow {
   open = false;
   private tab = COIN_TAB;
+  private page = 0; // 积分页的页码
   private host: MallHost;
 
   constructor(host: MallHost) { this.host = host; }
 
-  toggle() { this.open = !this.open; if (this.open) this.tab = COIN_TAB; }
+  toggle() { this.open = !this.open; if (this.open) { this.tab = COIN_TAB; this.page = 0; } }
 
   close() { this.open = false; }
 
@@ -110,13 +113,15 @@ export class MallWindow {
     }
   }
 
-  /** 积分商城页：每个商品独占两行（名字一行、价格 + 购买一行），点"购买"按积分扣（账号共用） */
+  /** 积分商城页：每个商品独占两行（名字一行、价格 + 购买一行），点"购买"按积分扣（账号共用）；多了翻页 */
   private pointFrame(x: number, y: number) {
     const ui = this.host.ui;
     ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
+    const all = [...POINT_GOODS, ...POINT_PETS];
+    const pages = Math.max(1, Math.ceil(all.length / POINT_PAGE));
+    if (this.page >= pages) this.page = pages - 1;
     let ly = y + 102;
-    for (const [item, name, price] of [...POINT_GOODS, ...POINT_PETS]) {
-      if (ly + ROW * 2 > y + H * 48 - 8) return; // 超出窗口就不画了
+    for (const [item, name, price] of all.slice(this.page * POINT_PAGE, (this.page + 1) * POINT_PAGE)) {
       if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到宠物栏。`;
       ly += ROW;
@@ -124,6 +129,12 @@ export class MallWindow {
       if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
       if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到宠物栏。`;
       ly += ROW + 4;
+    }
+    if (pages > 1) { // 翻页：◀ 页码 ▶（画在关闭按钮左边）
+      const py = y + H * 48 - 36;
+      if (ui.text(x + W * 32 - 140, py, "◀", FONT.AQUA, "mall-pg-prev")) this.page = (this.page + pages - 1) % pages;
+      ui.text(x + W * 32 - 116, py, `${this.page + 1}/${pages}`, FONT.GRAY);
+      if (ui.text(x + W * 32 - 80, py, "▶", FONT.AQUA, "mall-pg-next")) this.page = (this.page + 1) % pages;
     }
   }
 
