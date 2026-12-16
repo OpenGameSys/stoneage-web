@@ -24,7 +24,7 @@ var mallGoods = map[int]mallItem{
 	2240:  {Price: 50, Coin: false}, // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
 	2547:  {Price: 5, Coin: false, Pet: 2547, Name: "79级玛蕾菲雅（满成长）"}, // 宠物转生用：积分 5
 	// 高成长宠物系列（H5 扩展，2026-12-16）：79 级满属性发货（mallPet），成长标签是本体体感档位
-	33024: {Price: 1, Coin: false, Pet: 33024, Name: "零氪核凸怪（79级满属性）"},
+	33024: {Price: 1, Coin: false, Pet: 33024, Lv: 1, Name: "零氪核凸怪（5.5成长）"},
 	3104:  {Price: 12, Coin: false, Pet: 3104, Lv: 1, Name: "6.0成长 水10 邦司凉朵"},
 	3102:  {Price: 15, Coin: false, Pet: 3102, Lv: 1, Name: "6.0成长 火1风9 斑尼迪克"},
 	2546:  {Price: 18, Coin: false, Pet: 2546, Lv: 1, Name: "6.2成长 火5风5 六转机械人龙"},
