@@ -176,6 +176,7 @@ func (w *World) mallBuyPet(e *entity, g mallItem) {
 // （转生 petTransmigrate 要的等级）。最终数值固定（不逐级随机成长）：血 1400 / 攻 250 / 防 250 / 敏 189——
 // 内部值按 battle.Derive 反推（Vital 20264 / Str·Tgh 20026 / Dex 18900），每次卖出的都一样。
 // 转生公式 petTransAns 的五次方项：150/100=1.5 → 1.5⁵×1.3≈9.87，贡献 +9（成长 118 的只 +2）。
+// 79 级最终数值 2026-12-17 调为 血 1405 / 攻 256 / 防 256 / 敏 199。
 func (w *World) mallPet(enemyID, lv int) *Pet {
 	en := w.game.Battle.Enemies[enemyID]
 	if en == nil || w.game.Battle.Temps[en.TempNo] == nil {
@@ -202,7 +203,7 @@ func (w *World) mallPet(enemyID, lv int) *Pet {
 	if pet.Level < len(w.game.Battle.LevelExp) {
 		pet.Exp = w.game.Battle.LevelExp[pet.Level]
 	}
-	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 20264, 20026, 20026, 18900
+	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 19869, 20562, 20562, 19900 // 血 1405 / 攻 256 / 防 256 / 敏 199（battle.Derive 反推）
 	pet.Born = &[4]int{pet.Vital, pet.Str, pet.Tgh, pet.Dex}
 	pet.HP = w.petMaxHP(pet)
 	return pet
