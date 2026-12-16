@@ -58,11 +58,17 @@ func (w *World) useUp(e *entity, slot int) {
 func (w *World) ItemUse(charID, slot, target int) {
 	w.Do(func() {
 		e := w.players[charID]
-		if e == nil || e.busy() || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
+		if e == nil || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 			return
 		}
 		def := w.game.Items[e.inv[slot].ID]
 		if def == nil {
+			return
+		}
+		if e.busy() { // H5 改：战斗 / 交易 / 摆摊中用道具本来是静默 return，骑宠证书这类用不了的至少说一声
+			if def.UseFunc == "ITEM_useLearnRideCode" {
+				w.sysMsg(e, "战斗或交易中不能使用骑宠证书。", colorYellow)
+			}
 			return
 		}
 		if def.UseFunc == "ITEM_useLearnRideCode" {

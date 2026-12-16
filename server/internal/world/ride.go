@@ -163,6 +163,7 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 	code, ok := strings.CutPrefix(f[0], "RIDE_PET")
 	n := data.Atoi(code)
 	if !ok || code == "" || n < 0 || n >= 96 {
+		w.sysMsg(e, def.Name+"的参数不对（RIDE_PETn 超出范围），学不了。", colorYellow) // H5 改：原来静默 return，玩家看到的是"什么都没有发生"
 		return
 	}
 	name := ""

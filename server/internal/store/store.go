@@ -15,11 +15,11 @@ import (
 )
 
 var (
-	ErrExists   = errors.New("已存在")
-	ErrNotFound = errors.New("不存在")
-	ErrBadLogin = errors.New("账号或密码错误")
-	ErrMailFull = errors.New("信箱满了")
-	ErrNoSecret = errors.New("这个账号没有设定安全码")
+	ErrExists    = errors.New("已存在")
+	ErrNotFound  = errors.New("不存在")
+	ErrBadLogin  = errors.New("账号或密码错误")
+	ErrMailFull  = errors.New("信箱满了")
+	ErrNoSecret  = errors.New("这个账号没有设定安全码")
 	ErrBadPoints = errors.New("积分不足或数量不对")
 )
 
@@ -75,6 +75,8 @@ type Character struct {
 	LuckTime int64
 	// 转生用的累计（原版 CHAR_TRANSEQUATION：高 16 位是历次转生时做完的任务数、低 16 位是历次转生时的等级（最多 130）的总和）
 	TransEq int
+	// 下线时的会话状态（H5 扩展，JSON：原地遇敌、组队成员、强力伴侣个数），上线时恢复原来的行为
+	Session string
 }
 
 type Store interface {
@@ -206,6 +208,8 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN trans_eq INTEGER NOT NULL DEFAULT 0`,
 	// 积分（私服扩展）：每个账号一份，同账号的角色共用；未来积分商城用
 	`ALTER TABLE accounts ADD COLUMN points INTEGER NOT NULL DEFAULT 0`,
+	// 会话状态（H5 扩展）：重启前每个角色的原地遇敌 / 组队 / 强力伴侣，上线恢复
+	`ALTER TABLE characters ADD COLUMN session TEXT NOT NULL DEFAULT ''`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -384,12 +388,12 @@ func (s *sqliteStore) Authenticate(ctx context.Context, name, password string) (
 }
 
 const charCols = `id, account_id, name, sprite, level, hometown, floor, x, y, dir,
-	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq`
+	face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, session`
 
 func scanChar(row interface{ Scan(...any) error }) (Character, error) {
 	var c Character
 	err := row.Scan(&c.ID, &c.AccountID, &c.Name, &c.Sprite, &c.Level, &c.Hometown, &c.Floor, &c.X, &c.Y, &c.Dir,
-		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq)
+		&c.Face, &c.Vital, &c.Str, &c.Tgh, &c.Dex, &c.Earth, &c.Water, &c.Fire, &c.Wind, &c.Charm, &c.Logins, &c.Exp, &c.DP, &c.Trans, &c.HP, &c.MP, &c.Points, &c.Gold, &c.Items, &c.Elder, &c.SavePoints, &c.Fame, &c.Pool, &c.EndEvents, &c.NowEvents, &c.Pets, &c.Magic, &c.AddExp, &c.Pig, &c.AddressBook, &c.Family, &c.Luck, &c.LuckTime, &c.TransEq, &c.Session)
 	return c, err
 }
 
@@ -419,9 +423,9 @@ func (s *sqliteStore) CreateCharacter(ctx context.Context, c Character) (Charact
 	}
 	c.Elder = c.Hometown // CHAR_getInitElderPosition：新角色的记录点是出生村落的长老
 	res, err := s.db.ExecContext(ctx, `INSERT INTO characters(account_id, name, sprite, level, hometown, floor, x, y, dir, created_at,
-		face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq)
-		VALUES(?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.AccountID, c.Name, c.Sprite, c.Level, c.Hometown, c.Floor, c.X, c.Y, c.Dir, time.Now().Unix(),
-		c.Face, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Charm, c.Logins, c.Exp, c.DP, c.Trans, c.HP, c.MP, c.Points, c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family, c.Luck, c.LuckTime, c.TransEq)
+		face, vital, str, tgh, dex, earth, water, fire, wind, charm, logins, exp, dp, trans, hp, mp, points, gold, items, elder, savepoints, fame, pool, endevent, nowevent, pets, magic, addexp, pig, addressbook, family, luck, luck_time, trans_eq, session)
+		VALUES(?,?,?,?,?,?,?,?,?,?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, c.AccountID, c.Name, c.Sprite, c.Level, c.Hometown, c.Floor, c.X, c.Y, c.Dir, time.Now().Unix(),
+		c.Face, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Charm, c.Logins, c.Exp, c.DP, c.Trans, c.HP, c.MP, c.Points, c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family, c.Luck, c.LuckTime, c.TransEq, c.Session)
 	if err != nil {
 		if isUnique(err) {
 			return Character{}, ErrExists
@@ -487,10 +491,10 @@ func (s *sqliteStore) SaveExpPets(ctx context.Context, charID int64, exp int, pe
 func (s *sqliteStore) SaveProgress(ctx context.Context, c Character) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE characters SET level=?, exp=?, dp=?, charm=?, hp=?, mp=?, points=?,
 		vital=?, str=?, tgh=?, dex=?, earth=?, water=?, fire=?, wind=?, trans=?, gold=?, items=?, elder=?, savepoints=?, fame=?, pool=?, endevent=?, nowevent=?, pets=?, magic=?, addexp=?, pig=?, addressbook=?, family=?,
-		luck=?, luck_time=?, trans_eq=? WHERE id = ?`,
+		luck=?, luck_time=?, trans_eq=?, session=? WHERE id = ?`,
 		c.Level, c.Exp, c.DP, c.Charm, c.HP, c.MP, c.Points, c.Vital, c.Str, c.Tgh, c.Dex, c.Earth, c.Water, c.Fire, c.Wind, c.Trans,
 		c.Gold, c.Items, c.Elder, c.SavePoints, c.Fame, c.Pool, c.EndEvents, c.NowEvents, c.Pets, c.Magic, c.AddExp, c.Pig, c.AddressBook, c.Family,
-		c.Luck, c.LuckTime, c.TransEq, c.ID)
+		c.Luck, c.LuckTime, c.TransEq, c.Session, c.ID)
 
 	return err
 }

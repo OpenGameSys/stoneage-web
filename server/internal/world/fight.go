@@ -962,6 +962,7 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 // saveProgress 在后台保存等级与各项数值。
 func (w *World) saveProgress(e *entity) {
 	c := e.char
+	c.Session = w.sessionString(e) // 会话状态（原地遇敌 / 组队 / 强力伴侣）：重启后上线恢复
 	w.enqueue("prog:"+strconv.FormatInt(c.ID, 10), func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

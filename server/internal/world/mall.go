@@ -22,7 +22,14 @@ var mallGoods = map[int]mallItem{
 	24151: {Price: 10, Coin: false}, // 福利lv5弓（30 天有效期，ExpDays=30）：积分 10
 	32810: {Price: 10, Coin: false}, // 年兽礼盒（随机一只年兽）：积分 10
 	2240:  {Price: 50, Coin: false}, // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
-	2547:  {Price: 5, Coin: false, Pet: 2547}, // 79 级满属性玛蕾菲雅（宠物转生用）：积分 5
+	2547:  {Price: 5, Coin: false, Pet: 2547, Name: "79级玛蕾菲雅（满成长）"}, // 宠物转生用：积分 5
+	// 高成长宠物系列（H5 扩展，2026-12-16）：79 级满属性发货（mallPet），成长标签是本体体感档位
+	3104:  {Price: 12, Coin: false, Pet: 3104, Name: "6.0成长 水10 邦司凉朵"},
+	3102:  {Price: 15, Coin: false, Pet: 3102, Name: "6.0成长 火1风9 斑尼迪克"},
+	2546:  {Price: 18, Coin: false, Pet: 2546, Name: "6.2成长 火5风5 六转机械人龙"},
+	18049: {Price: 25, Coin: false, Pet: 18049, Name: "6.4成长 风10 风暴"},
+	20025: {Price: 35, Coin: false, Pet: 20025, Name: "6.5成长 地5水5 Rebirth艾迪希洛"},
+	1610:  {Price: 50, Coin: false, Pet: 1610, Name: "6.8成长 水10 佩鲁夏"},
 	// PK 系列道具（名字 PK 开头的全部）：石币 0
 	2172: {Price: 0, Coin: true}, // PK用气力回复药（气 100）
 	2173: {Price: 0, Coin: true}, // PK用耐久力回复药（耐 800）
@@ -41,9 +48,10 @@ var mallGoods = map[int]mallItem{
 }
 
 type mallItem struct {
-	Price int  // 价格（石币或积分）
-	Coin  bool // true 石币、false 积分
-	Pet   int  // 非 0：买的是这个敌人编号的宠物（79 级满属性），不发道具
+	Price int    // 价格（石币或积分）
+	Coin  bool   // true 石币、false 积分
+	Pet   int    // 非 0：买的是这个敌人编号的宠物（79 级满属性），不发道具
+	Name  string // 商城的商品名（宠物没有 itemset6 的名字，提示与文案用）
 }
 
 // MallBuy 处理商城购买：item/count 都在白名单与合理范围内才发货，钱不够拒绝。
@@ -136,7 +144,7 @@ func (w *World) mallBuyPet(e *entity, g mallItem) {
 	cancel()
 	pointsNow = n
 	if errors.Is(err, store.ErrBadPoints) {
-		w.sysMsg(e, fmt.Sprintf("积分不够，买「79级玛蕾菲雅」要 %d 积分（现在 %d）。", total, n), colorYellow)
+		w.sysMsg(e, fmt.Sprintf("积分不够，买「%s」要 %d 积分（现在 %d）。", g.Name, total, n), colorYellow)
 		return
 	}
 	if err != nil {
@@ -158,7 +166,7 @@ func (w *World) mallBuyPet(e *entity, g mallItem) {
 	}
 	w.petsChanged(e)
 	defer w.sendPointsToAccount(e.char.AccountID)
-	w.sysMsg(e, fmt.Sprintf("花费 %d 积分购买「%s」（Lv%d 满成长），剩余 %d 积分。", total, pet.Name, pet.Level, pointsNow), colorYellow)
+	w.sysMsg(e, fmt.Sprintf("花费 %d 积分购买「%s」（Lv%d 满成长），剩余 %d 积分。", total, g.Name, pet.Level, pointsNow), colorYellow)
 }
 
 // mallPet 是商城卖的 79 级满属性玛蕾菲雅：成长率直接给喂满 25 条极品灵项链后的满石（ALLOCKPOINT 150，

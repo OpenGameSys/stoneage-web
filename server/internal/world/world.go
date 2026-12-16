@@ -382,6 +382,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)
+		w.applySession(e) // H5 扩展：恢复下线前的原地遇敌、组队与强力伴侣（session.go）
 		if e.gm {
 			cl.Send(&proto.GmMenu{Items: w.gmMenuItems()})
 		}
@@ -452,7 +453,7 @@ func (w *World) Leave(charID int, cl Client) {
 }
 
 func (w *World) leave(e *entity) {
-	w.vendorLeave(e) // 看着别人的摊就先放下（buying 残留会让卖家一直"交易中"，别的买家也打不开这个摊）
+	w.vendorLeave(e)   // 看着别人的摊就先放下（buying 残留会让卖家一直"交易中"，别的买家也打不开这个摊）
 	w.cleanupClones(e) // 强力伴侣：本体下线，复制体一起收回
 	w.abandonBattle(e)
 	w.cancelTrade(e)
@@ -465,7 +466,7 @@ func (w *World) leave(e *entity) {
 		if o := w.followPetOf(e); o != nil {
 			w.pickupFollowPet(e, o)
 		}
-		e.client = nopClient{} // 离线摊主没有连线：Send 全部无害，sysMsg 之类的照发不炸
+		e.client = nopClient{}          // 离线摊主没有连线：Send 全部无害，sysMsg 之类的照发不炸
 		if b := e.stall.who; b != nil { // 正在看摊的买家：放下（不通知的话它头上一直挂着"交易中"）
 			e.stall.who, b.buying = nil, nil
 			b.client.Send(&proto.VendorClose{})

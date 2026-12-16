@@ -44,6 +44,16 @@ const POINT_GOODS: [number, string, string][] = [
   [2240, "宠技罐头·撕裂伤口1", "50 积分"],
 ];
 
+// 高成长宠物系列（79 级满属性发货）：名字带成长与属性，一行一个
+const POINT_PETS: [number, string, string][] = [
+  [3104, "6.0成长 水10 邦司凉朵", "12 积分"],
+  [3102, "6.0成长 火1风9 斑尼迪克", "15 积分"],
+  [2546, "6.2成长 火5风5 六转机械人龙", "18 积分"],
+  [18049, "6.4成长 风10 风暴", "25 积分"],
+  [20025, "6.5成长 地5水5 Rebirth艾迪希洛", "35 积分"],
+  [1610, "6.8成长 水10 佩鲁夏", "50 积分"],
+];
+
 const W = 9, H = 9; // 576×432（石币页 14 个商品：名字 + 效果说明 + 购买三列不重叠；积分页 4 个商品每个独占两行）
 const ROW = 20;
 
@@ -104,13 +114,14 @@ export class MallWindow {
     const ui = this.host.ui;
     ui.text(x + 28, y + 76, `我的积分：${this.host.points()}`, FONT.GRAY);
     let ly = y + 102;
-    for (const [item, name, price] of POINT_GOODS) {
+    for (const [item, name, price] of [...POINT_GOODS, ...POINT_PETS]) {
+      if (ly + ROW * 2 > y + H * 48 - 8) return; // 超出窗口就不画了
       if (ui.text(x + 40, ly, `· ${name}`, FONT.WHITE, `mall-${item}`)) this.buy(item, name, price);
-      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      if (ui.hovered(`mall-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到宠物栏。`;
       ly += ROW;
       ui.text(x + 52, ly, price, FONT.YELLOW);
       if (ui.text(x + W * 64 - 96, ly, "购买", FONT.YELLOW, `mall-b-${item}`)) this.buy(item, name, price);
-      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到道具栏。`;
+      if (ui.hovered(`mall-b-${item}`)) this.host.ui.bottomLine = `${name}（${price}）：点「购买」扣积分发到宠物栏。`;
       ly += ROW + 4;
     }
   }

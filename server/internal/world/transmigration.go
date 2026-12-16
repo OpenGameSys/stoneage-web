@@ -40,7 +40,7 @@ const (
 	transPetRebel = 718   // 玛蕾菲雅（一转用）
 	transPetRebl2 = 401   // 玛蕾菲雅（_PET_2TRANS：二转用）
 	transShard    = 20613 // 魔界之门的碎片
-	transSixPet   = 2546  // 第 6 转送的宠物（六转机械人龙）
+	transSixGift  = 32810 // 第 6 转送的礼物（年兽礼盒，开随机一只年兽；H5 改：不再直接送机械人龙）
 )
 
 var (
@@ -285,7 +285,7 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 		present = data.Atoi(list[next-1])
 	}
 	if next == transMax {
-		present = transSixPet
+		present = 0 // H5 改：第 6 转不再送机械人龙，改送年兽礼盒（transSixGift，见下）
 	}
 	if !w.transDelPets(p, c.Trans) {
 		return false
@@ -305,6 +305,11 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 		id := 26000 + w.rnd.IntN(9)
 		if def := w.game.Items[id]; def != nil && w.addItem(p.inv, w.newItem(def)) >= 0 {
 			w.sysMsg(p, "精灵王赠你一本"+def.Name+"！", colorYellow)
+		}
+	}
+	if next == transMax { // H5 改：第 6 转送年兽礼盒（原版送机械人龙）；礼盒用掉后随机一只年兽（argument: 4|1794..1797）
+		if def := w.game.Items[transSixGift]; def != nil && w.addItem(p.inv, w.newItem(def)) >= 0 {
+			w.sysMsg(p, "精灵王赠你一个"+def.Name+"！", colorYellow)
 		}
 	}
 	c.Elder = village // CHAR_LASTTALKELDER
