@@ -182,13 +182,14 @@ func (w *World) mallPet(enemyID, lv int) *Pet {
 		return nil
 	}
 	pet := w.petFromEnemy(en)
-	pet.Alloc = [4]int{37, 37, 38, 38} // 喂满 25 条极品灵项链后的成长（总和 150）
-	pet.Rank = 5                       // petLevelUp 的最高倍率档（以后升级照旧按档次随机成长）
 	if lv <= 0 {
 		lv = 79
 	}
 	pet.Level = lv
-	if lv == 1 { // 1 级发货：初值照原版公式 grow×Alloc（grow = InitNum），玩家从 1 级自己养（成长率与档次已给满）
+	if lv == 1 { // 1 级发货（高成长宠系列）：成长率照模板标准（base），档次 0——宠物窗口的预计总成长正好是
+		// 商品标签的 6.0/6.2/…/6.8（倍率中值 4.75%），升级实际成长在标签 ±0.1 随机浮动。初值照原版 grow×Alloc。
+		pet.Alloc = w.game.Battle.Temps[en.TempNo].Base
+		pet.Rank = 0
 		grow := float64(w.game.Battle.Temps[en.TempNo].InitNum)
 		pet.Vital, pet.Str, pet.Tgh, pet.Dex = int(grow*float64(pet.Alloc[0])), int(grow*float64(pet.Alloc[1])),
 			int(grow*float64(pet.Alloc[2])), int(grow*float64(pet.Alloc[3]))
@@ -196,6 +197,8 @@ func (w *World) mallPet(enemyID, lv int) *Pet {
 		pet.HP = w.petMaxHP(pet)
 		return pet
 	}
+	pet.Alloc = [4]int{37, 37, 38, 38} // 喂满 25 条极品灵项链后的成长（总和 150）
+	pet.Rank = 5                       // petLevelUp 的最高倍率档（以后升级照旧按档次随机成长）
 	if pet.Level < len(w.game.Battle.LevelExp) {
 		pet.Exp = w.game.Battle.LevelExp[pet.Level]
 	}
