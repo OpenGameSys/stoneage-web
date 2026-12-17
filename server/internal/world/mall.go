@@ -18,15 +18,16 @@ import (
 // 客户端两页的商品都从这里出（client/src/mallwnd.ts 的 COIN_GOODS / POINT_GOODS）。
 // Pet 非 0 时买的不是道具而是宠物（敌人编号），79 级满属性（mallPet 一节），一次一只。
 var mallGoods = map[int]mallItem{
-	12808: {Price: 0, Coin: true},   // 豪华船生鱼片（itemset6 ID=12808，原价 10）：石币 0
-	24151: {Price: 10, Coin: false}, // 福利lv5弓（30 天有效期，ExpDays=30）：积分 10
-	32810: {Price: 10, Coin: false}, // 年兽礼盒（随机一只年兽）：积分 10
-	2240:  {Price: 50, Coin: false}, // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
+	12808: {Price: 0, Coin: true},                                   // 豪华船生鱼片（itemset6 ID=12808，原价 10）：石币 0
+	24151: {Price: 10, Coin: false},                                 // 福利lv5弓（30 天有效期，ExpDays=30）：积分 10
+	32810: {Price: 10, Coin: false},                                 // 年兽礼盒（随机一只年兽）：积分 10
+	2240:  {Price: 50, Coin: false},                                 // 宠技罐头（习得撕裂伤口1，Argument=615）：积分 50
 	2547:  {Price: 5, Coin: false, Pet: 2547, Name: "79级玛蕾菲雅（满成长）"}, // 宠物转生用：积分 5
 	// 高成长宠物系列（H5 扩展，2026-12-16）：79 级满属性发货（mallPet），成长标签是本体体感档位
 	33024: {Price: 1, Coin: false, Pet: 33024, Lv: 1, Name: "零氪核凸怪（5.5成长）"},
 	3104:  {Price: 12, Coin: false, Pet: 3104, Lv: 1, Name: "6.0成长 水10 邦司凉朵"},
-	3102:  {Price: 15, Coin: false, Pet: 3102, Lv: 1, Name: "6.0成长 火1风9 斑尼迪克"},
+	3102:  {Price: 12, Coin: false, Pet: 3102, Lv: 1, Name: "5.8成长 火1风9 斑尼迪克"},
+	33224: {Price: 10, Coin: false}, // 斑尼迪克骑乘证明（RIDE_PET13，双击学骑斑尼迪克）：积分 10
 	2546:  {Price: 18, Coin: false, Pet: 2546, Lv: 1, Name: "6.2成长 火5风5 六转机械人龙"},
 	18049: {Price: 25, Coin: false, Pet: 18049, Lv: 1, Name: "6.4成长 风10 风暴"},
 	20025: {Price: 35, Coin: false, Pet: 20025, Lv: 1, Name: "6.5成长 地5水5 Rebirth艾迪希洛"},
