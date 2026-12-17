@@ -232,11 +232,14 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
     }, keyPressed.has("Escape"));
     return;
   }
-  const W = 7, H = 5, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
-  ui.window(x, y, W, H, "npc-win");
-  const reply = (button: number, data = "") => { modal = null; app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data }); };
   let start = 1, body = lines;
   if (win.kind === "select" && /^[0-7]$/.test(lines[0] ?? "")) { start = Number(lines[0]); body = lines.slice(1); }
+  // 选择框按行数加高（固定 7×5 格时 10 行的最后一行会压住按钮行）
+  const rows = win.kind === "select" ? Math.min(10, body.length) : Math.min(8, body.length);
+  const H = win.kind === "select" ? Math.max(5, Math.ceil((rows * 21 + 80) / 48)) : 5;
+  const W = 7, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
+  ui.window(x, y, W, H, "npc-win");
+  const reply = (button: number, data = "") => { modal = null; app.net?.send({ t: "NpcWindowReply", id: win.id, seq: win.seq, button, data }); };
   if (win.kind === "select") {
     body.slice(0, 10).forEach((l, i) => {
       if (!l) return;
@@ -247,7 +250,7 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
     body.slice(0, 8).forEach((l, i) => { if (l) ui.text(x + 44, y + 30 + i * 20, l, FONT.WHITE); });
   }
   const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);
-  const bw = W * 64 / (bits.length + 1), by = win.kind === "select" ? 196 : 198;
+  const bw = W * 64 / (bits.length + 1), by = H * 48 - 44; // 按钮贴窗口底边（5 格时 196、7 格时 292）
   bits.forEach((bit, k) => {
     if (ui.text(x + bw * (k + 1) - 27, y + by, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) reply(1 << bit);
   });

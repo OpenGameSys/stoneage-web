@@ -11,11 +11,13 @@ import (
 	"sa/server/internal/data"
 )
 
-// hxVerify 是确认窗（是 / 否）、hxSub 是组内选单
+// hxVerify 是确认窗（确定 1 件 / 全部 / 取消）、hxSub 是组内选单
 const (
 	hxMain   = 571 // 主选单（select）
-	hxVerify = 572 // 确认窗（是 / 否）
+	hxVerify = 572 // 确认窗（确定 = 全部换，取消 = 回主选单；只换 1 件的场景少，不做单件选项）
 	hxSub    = 573 // 组内选单（select）
+
+	copperOre = 20235 // 铜矿（树的最底层材料，折算计价都用它）
 )
 
 // hxRule 是一条兑换：收 wantID（道具号）×count，给 giveID 1 件。
@@ -23,6 +25,27 @@ type hxRule struct {
 	wantID int
 	count  int
 	giveID int
+}
+
+// hxBase 沿着兑换树往回折算：give 这条兑换的 1 件成品，一共要最底层（铜矿）多少个。
+// 折算方法：本条要 wantID×count，wantID 若也是别的条目的成品就继续往回折（兜恺树是链式的，
+// 一种道具只有一条产出路径），逐层乘上 count。没有产出路径的（铜矿本身）就是 1。
+func hxBase(id int) int {
+	total := 1
+	for {
+		found := false
+		for _, r := range hxRules {
+			if r.giveID == id {
+				total *= r.count
+				id = r.wantID
+				found = true
+				break
+			}
+		}
+		if !found {
+			return total
+		}
+	}
 }
 
 // hxRules 是全部兑换（按树从下往上排，主选单直接把全部条目列出来，玩家能换哪条一眼看到）。
@@ -154,7 +177,8 @@ func (w *World) helmExShow(p, n *entity) {
 	w.sendWindow(p, n, "select", BtnCancel, hxMain, sb.String())
 }
 
-// helmExSub 是组内选单：列出该组每条兑换「材料×个数 → 成品 (有x/n)」。
+// helmExSub 是组内选单：列出该组每条兑换。高阶条目按折算后的铜矿数计价（直接从铜矿一步换上来，
+// 中间阶不经过道具栏），后面的 (有x/n) 是按铜矿数算的最多能换几件。
 func (w *World) helmExSub(p, n *entity, gi int) {
 	g := hxGroups[gi]
 	var sb strings.Builder
@@ -166,7 +190,15 @@ func (w *World) helmExSub(p, n *entity, gi int) {
 		if m == nil || out == nil {
 			continue
 		}
-		fmt.Fprintf(&sb, "%s×%d → %s (有%d/%d)", m.Name, r.count, out.Name, w.hxBagCount(p, r.wantID), r.count)
+		base := hxBase(r.giveID) // 1 件成品折算成铜矿的个数
+		direct := w.hxBagCount(p, r.wantID)
+		if r.wantID == copperOre { // 树的最底层：材料只有铜矿一种
+			fmt.Fprintf(&sb, "%s×%d→%s (铜矿有%d，可换%d)", m.Name, r.count, out.Name, direct, direct/r.count)
+		} else {
+			// 高阶条目：成品材料够换就用材料，不够才折算铜矿（材=材料件数、铜=铜矿个数）
+			ore := w.hxBagCount(p, copperOre)
+			fmt.Fprintf(&sb, "%s×%d→%s (材%d,铜%d,可换%d)", m.Name, r.count, out.Name, direct, ore, max(direct/r.count, ore/base))
+		}
 		if i < g.hi-1 {
 			sb.WriteString("\n")
 		}
@@ -210,11 +242,16 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 		if out == nil || m == nil {
 			return
 		}
-		text := fmt.Sprintf("确定用%d个「%s」换一个「%s」（%s）吗？", r.count, m.Name, out.Name, strings.TrimSpace(out.Memo))
-		w.sendWindow(p, n, "message", BtnYesNo, hxVerify, npcText(text))
+		// 折算计价：1 件成品折算成铜矿的个数。成品材料（r.wantID）够换就直接用（原玩法保留），
+		// 不够才折算成铜矿（1 件成品 = base 个铜矿）——两种材料都认，选单与确认窗里都写清楚
+		base := hxBase(r.giveID)
+		text := fmt.Sprintf("「%s」（%s）\n材料：%s×%d，或铜矿×%d\n确定就全部换？",
+			out.Name, strings.TrimSpace(out.Memo), m.Name, r.count, base)
+		// 两按钮：确定 = 全部换（材料够几件换几件）、取消 = 回主选单
+		w.sendWindow(p, n, "message", BtnOK|BtnCancel, hxVerify, npcText(text))
 		p.window.cost, p.window.event = g.lo-1+sel-1, 0 // 确认窗上记 hxRules 的下标
 	case hxVerify:
-		if button != BtnYes {
+		if button == BtnCancel {
 			w.helmExShow(p, n) // 取消：回到主选单
 			return
 		}
@@ -227,25 +264,34 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 		if g == nil {
 			return
 		}
-		// 材料不够先拒绝（还没动包）
-		if w.hxBagCount(p, r.wantID) < r.count {
-			m := w.game.Items[r.wantID]
-			w.sysMsg(p, fmt.Sprintf("身上的%s不够%d个。", m.Name, r.count), colorYellow)
+		// 材料：成品（r.wantID）够换就用成品（原玩法），不够才折算成铜矿（1 件成品 = base 个铜矿）。
+		// 树的最底层（铜矿→铜兜1）本来就只收铜矿。镶宝石退还只对收装备的兑换有意义，折算收铜矿时不会碰到。
+		base := hxBase(r.giveID)
+		material, count := r.wantID, r.count
+		if base > 1 && w.hxBagCount(p, r.wantID) < r.count { // 成品不够：改收铜矿
+			material, count = copperOre, base
+		}
+		// 确定就是全部换：材料够几件换几件
+		have := w.hxBagCount(p, material)
+		if have < count {
+			m := w.game.Items[material]
+			w.sysMsg(p, fmt.Sprintf("身上的%s不够%d个。", m.Name, count), colorYellow)
 			return
 		}
-		// 先数空位再动包：收走材料腾出的格 + 现在的空格 ≥ 成品 1 件 + 被收装备上镶的宝石总数，
+		times := have / count
+		// 先数空位再动包：收走材料腾出的格 + 现在的空格 ≥ 成品件数 + 被收装备上镶的宝石总数，
 		// 镶过宝石的材料会先把宝石一颗颗还到道具栏（每颗一格），放不下就一件不动
 		freed := 0
 		var gems []*Item // 被收装备上的宝石（按镶的顺序取下）
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			it := p.inv[i]
-			if it == nil || it.ID != r.wantID {
+			if it == nil || it.ID != material {
 				continue
 			}
 			freed++
 			gems = append(gems, w.hxGemsOf(it)...)
 		}
-		need := 1 + len(gems)
+		need := times + len(gems)
 		if w.freeBagSlots(p)+freed < need {
 			if len(gems) > 0 {
 				w.sysMsg(p, fmt.Sprintf("材料上镶着%d颗宝石要还给你，道具栏放不下，请清理后再来兑换。", len(gems)), colorYellow)
@@ -254,13 +300,13 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 			}
 			return
 		}
-		if !w.hxTakeID(p, r.wantID, r.count) {
+		if !w.hxTakeID(p, material, count*times) {
 			return
 		}
 		// 镶过宝石的材料：宝石还回道具栏（hxTakeID 收走的装备里挑镶过的；上面 freed 是按件数腾格，这里逐格找）
 		for i := data.EquipSlots; i < data.ItemSlots && len(gems) > 0; i++ {
 			it := p.inv[i]
-			if it == nil || it.ID != r.wantID {
+			if it == nil || it.ID != material {
 				continue
 			}
 			for _, gem := range w.hxGemsOf(it) {
@@ -270,14 +316,30 @@ func (w *World) helmExReply(p, n *entity, win *npcWindow, button int, arg string
 				}
 			}
 		}
-		if w.addItem(p.inv, w.newItem(g)) < 0 {
-			return
+		for i := 0; i < times; i++ {
+			if w.addItem(p.inv, w.newItem(g)) < 0 {
+				return
+			}
 		}
 		w.itemsChanged(p)
-		msg := fmt.Sprintf("交出%d个%s，获得%s。", r.count, w.game.Items[r.wantID].Name, g.Name)
+		msg := fmt.Sprintf("交出%d个%s，获得%d个%s。", count*times, w.game.Items[material].Name, times, g.Name)
 		if n := len(gems); n > 0 {
 			msg += fmt.Sprintf("材料上镶的%d颗宝石已还给你。", n)
 		}
 		w.sysMsg(p, msg, colorYellow)
+		// 顺手优化：换完回组内选单（材料还有剩就能连续换），不再退回主选单
+		if gi := groupOfRule(sel); gi >= 0 {
+			w.helmExSub(p, n, gi)
+		}
 	}
+}
+
+// groupOfRule 是 hxRules 下标所在的分组（hxGroups 每组是连续的一段），没有回 -1。
+func groupOfRule(sel int) int {
+	for gi, g := range hxGroups {
+		if sel >= g.lo-1 && sel < g.hi {
+			return gi
+		}
+	}
+	return -1
 }

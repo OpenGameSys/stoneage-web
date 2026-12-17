@@ -1814,10 +1814,17 @@ export class BattleScreen {
     if (kind === "escape") { this.sendPet(-1, -1); return; }
     if (this.host.auto()) { this.sendPet(...this.aiPet); return; }
     this.petMenuAt = this.vnow;
-    // 技能窗口与选目标都不默认进入（额外新功能）：上回合选过的技能不再自动选目标，全部从"技能"钮开始
-    this.petSkill = -1;
-    this.petSelecting = false;
-    this.petWnd = false;
+    // 宠物技能默认用上回合选过的（battleWazaTargetBak）：这个技能还在（且场上能用）就直接进入选目标，
+    // 没有才从"技能"钮开始。记在 mem 里（localStorage），下一场战斗也沿用
+    const last = pet.info.skills.find((x) => x.slot === this.petSkill && x.field !== FIELD_MAP);
+    if (last) {
+      this.petSelecting = true;
+      this.petWnd = false;
+    } else {
+      this.petSkill = -1;
+      this.petSelecting = false;
+      this.petWnd = false;
+    }
   }
 
   private sendPet(skill: number, target: number) {

@@ -843,16 +843,30 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		} else {
 			t, ai = e, num(3, 0, 100)
 		}
-		slot := num(2, 1, PetSlots) - 1 // 菜单与玩家习惯从 1 数
+		slot := -1 // 菜单与玩家习惯从 1 数；带角色时格位在 f[2]，自己宠时在 f[1]
+		if len(f) >= 5 {
+			slot = num(2, 1, PetSlots) - 1
+		} else {
+			slot = num(1, 1, PetSlots) - 1
+		}
 		if bad || t == nil {
 			return true
 		}
-		el := strings.Index("地水火风", func() string { // 属性参数取一个字
+		el := func() int { // 属性参数取一个字；strings.Index 是字节偏移，中文要按字算
+			var s string
 			if len(f) >= 5 {
-				return f[3]
+				s = f[3]
+			} else {
+				s = f[2]
 			}
-			return f[2]
-		}())
+			r := []rune(s)
+			for i, el := range []rune("地水火风") {
+				if len(r) > 0 && r[0] == el {
+					return i
+				}
+			}
+			return -1
+		}()
 		if el < 0 {
 			reply("属性要写 地 / 水 / 火 / 风其中一个")
 			return true
@@ -868,6 +882,53 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		t.pets.Pets[slot].Mag.AtkExp[el] = 0 // 经验清零，从新等级开始积累
 		w.petsChanged(t)
 		reply("把 %s 的 %s 的%s魔法熟练度设为 %d", t.name, t.pets.Pets[slot].displayName(), "地水火风"[el:el+1], ai)
+
+	case "/petres": // /petres [角色] 格位 属性 值：设定宠物的魔法抗性（Mag.Res，0..100，地水火风）；不带角色就设自己的
+		var t *entity
+		var ar int
+		if len(f) >= 5 { // 带角色：/petres 角色 格位 属性 值
+			t, ar = player(1), num(4, 0, 100)
+		} else {
+			t, ar = e, num(3, 0, 100)
+		}
+		slot := -1 // 菜单与玩家习惯从 1 数；带角色时格位在 f[2]，自己宠时在 f[1]
+		if len(f) >= 5 {
+			slot = num(2, 1, PetSlots) - 1
+		} else {
+			slot = num(1, 1, PetSlots) - 1
+		}
+		if bad || t == nil {
+			return true
+		}
+		el := func() int { // 属性参数取一个字；strings.Index 是字节偏移，中文要按字算
+			var s string
+			if len(f) >= 5 {
+				s = f[3]
+			} else {
+				s = f[2]
+			}
+			r := []rune(s)
+			for i, el := range []rune("地水火风") {
+				if len(r) > 0 && r[0] == el {
+					return i
+				}
+			}
+			return -1
+		}()
+		if el < 0 {
+			reply("属性要写 地 / 水 / 火 / 风其中一个")
+			return true
+		}
+		if t.pets.Pets[slot] == nil {
+			reply("%s 的第 %d 格没有宠物", t.name, slot+1)
+			return true
+		}
+		if t.pets.Pets[slot].Mag == nil {
+			t.pets.Pets[slot].Mag = &battle.MagicSkill{}
+		}
+		t.pets.Pets[slot].Mag.Res[el] = ar
+		w.petsChanged(t)
+		reply("把 %s 的 %s 的%s魔法抗性设为 %d", t.name, t.pets.Pets[slot].displayName(), "地水火风"[el:el+1], ar)
 
 	case "/war": // /war 对战场 prepare|fight|end|clear|show：把家族对战的排程拨到某个阶段
 		id := num(1, 1, 99)
