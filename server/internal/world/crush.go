@@ -41,27 +41,8 @@ func (w *World) crushSlot(items []*Item, pet bool) int {
 }
 
 // battleCrush 是战斗中的 OnHit（BATTLE_ItemCrushSeq）：e 的人或宠物挨打时磨一件防具，打人时磨武器（宠物是爪）。
+// 私服调整（2026-12-17）：装备不再受损——磨损与啮齿术全部停用，入口直接返回，现有耐久值保留不动（显示照旧）。
 func (w *World) battleCrush(e *entity, ft *fight, a, d *battle.Fighter, dmg int) {
-	if d.Slot == ft.slot {
-		if s := w.crushSlot(e.inv[:data.EquipSlots], false); s >= 0 {
-			w.wearItem(e, ft, e.inv[:], s, dmg, false, false)
-		}
-	}
-	if a.Slot == ft.slot && e.inv[data.SlotArm] != nil {
-		w.wearItem(e, ft, e.inv[:], data.SlotArm, dmg, true, false)
-	}
-	if ft.pet < 0 || e.pets.Pets[ft.pet] == nil {
-		return
-	}
-	p := e.pets.Pets[ft.pet]
-	if d.Slot == ft.slot+5 {
-		if s := w.crushSlot(p.Items, true); s >= 0 {
-			w.wearItem(e, ft, p.Items, s, dmg, false, true)
-		}
-	}
-	if a.Slot == ft.slot+5 && p.item(data.PetSlotClaw) != nil {
-		w.wearItem(e, ft, p.Items, data.PetSlotClaw, dmg, true, true)
-	}
 }
 
 // wearItem 是 BATTLE_ItemCrush。
@@ -120,31 +101,6 @@ func (w *World) setDur(e *entity, ft *fight, items []*Item, slot int, def *data.
 }
 
 // battleTooth 是战斗中的 OnTooth（E啮齿术咬到 e 的人；原版的条件写成宠物也跳过，所以只咬人）。
+// 私服调整（2026-12-17）：装备不再受损，啮齿术咬不掉耐久（技能还会出，只是没有损坏效果）。
 func (w *World) battleTooth(e *entity, ft *fight) {
-	s := w.crushSlot(e.inv[:data.EquipSlots], false)
-	if s < 0 {
-		return
-	}
-	it := e.inv[s]
-	def := w.game.Items[it.ID]
-	if def == nil || def.Durability < 1 {
-		return
-	}
-	d := float64(itemDur(def, it)) / float64(def.Durability)
-	cur, level := 0, 0
-	switch {
-	case d >= 1:
-		cur, level = int(float64(def.Durability)*0.70), 1
-	case d >= 0.5:
-		cur, level = int(float64(def.Durability)*0.30), 2
-	case d >= 0.3:
-		cur, level = int(float64(def.Durability)*0.10), 3
-	}
-	if cur <= 0 {
-		w.setDur(e, ft, e.inv[:], s, def, 0, false)
-		return
-	}
-	it.Dur, it.Crush = cur, level
-	w.sysMsg(e, fmt.Sprintf("%s是%s的。", def.Name, crushWords[level]), colorYellow)
-	ft.itemsDirty = true
 }

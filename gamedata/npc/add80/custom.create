@@ -77,3 +77,18 @@ graphicname=16018
 name=兜恺兑换
 enemy=npcgen_helmex|
 }
+
+# 四大套装兑换（渔村 60,69，兜恺旁边）：苍绿3 阶装备 ×3 换四大套装（褐那/碧华/洛炎/温特）
+# 等级 1 的任意部位（兜/铠/腰带/靴/手套）；同部位同阶 ×3（四套混）升下一阶；同阶 ×1 免费换套。
+# 盾与武器不参与。兜/铠的 2/3/4 阶是新增道具（33200~33223）
+{
+floorid=2000
+borncorner=60,69,60,69
+time=0
+createnum=1
+dir=4
+ignoreinvincible=1
+graphicname=16018
+name=套装兑换
+enemy=npcgen_suitex|
+}

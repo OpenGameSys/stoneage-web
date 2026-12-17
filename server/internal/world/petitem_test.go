@@ -92,7 +92,7 @@ func TestPetItem(t *testing.T) {
 		t.Errorf("宠物身上的不能丢：%s", msgs)
 	}
 
-	// 战斗中挨打磨损身上的道具
+	// 战斗中挨打不再磨损身上的道具（2026-12-17 装备停用受损）
 	w.Do(func() {
 		e := w.players[id]
 		e.pets.Battle = ps
@@ -101,8 +101,8 @@ func TestPetItem(t *testing.T) {
 		ft := e.fight
 		dur := itemDur(head, p.item(0))
 		w.battleCrush(e, ft, en, ft.b.F[ft.slot+5], 10)
-		if got := itemDur(head, p.item(0)); got >= dur {
-			t.Errorf("宠物挨打应磨损头部装备：%d → %d", dur, got)
+		if got := itemDur(head, p.item(0)); got != dur {
+			t.Errorf("宠物挨打不应磨损头部装备：%d → %d", dur, got)
 		}
 	})
 

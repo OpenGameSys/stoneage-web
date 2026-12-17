@@ -8,7 +8,8 @@ import (
 	"sa/server/internal/data"
 )
 
-// 装备的耐久：挨打时磨损防具（BATTLE_ItemCrush）；耐久显示百分比；耐久到 0 时消失；E啮齿术把装备咬到 70%。
+// 装备不再受损（2026-12-17 私服调整）：battleCrush / battleTooth 都停用，耐久不动；
+// setDur（耐久到 0 消失）只对修复类流程有意义，照旧能用。
 func TestItemCrush(t *testing.T) {
 	w, db, g := setup(t)
 	c, cl := petOwner(t, w, db, "worn", 10, 60)
@@ -31,16 +32,15 @@ func TestItemCrush(t *testing.T) {
 		ft = e.fight
 		before := itemDur(helm, e.inv[data.SlotHead])
 		w.battleCrush(e, ft, en, ft.b.F[ft.slot], 10)
-		if got := itemDur(helm, e.inv[data.SlotHead]); got >= before || got < before-14 {
-			t.Errorf("伤害 10 应磨掉 9..13：%d → %d", before, got)
+		if got := itemDur(helm, e.inv[data.SlotHead]); got != before {
+			t.Errorf("装备不应磨损：%d → %d", before, got)
 		}
 		if s := itemDamage(helm, e.inv[data.SlotHead]); !strings.HasSuffix(s, "%") {
 			t.Errorf("耐久度应显示百分比：%s", s)
 		}
-		e.inv[data.SlotHead].Dur = helm.Durability // 满耐久时咬到 70%
 		w.battleTooth(e, ft)
-		if it := e.inv[data.SlotHead]; it.Crush != 1 || it.Dur != int(float64(helm.Durability)*0.7) {
-			t.Errorf("啮齿术应咬到 70%%、受损：%+v", it)
+		if it := e.inv[data.SlotHead]; it == nil || it.Crush != 0 || it.Dur != helm.Durability {
+			t.Errorf("啮齿术不应咬坏装备：%+v", it)
 		}
 		w.setDur(e, ft, e.inv[:], data.SlotHead, helm, 0, false)
 		if e.inv[data.SlotHead] != nil {

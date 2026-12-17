@@ -745,6 +745,8 @@ func (w *World) Talk(charID, npcID int) {
 			w.upgradeTalk(p, n)
 		case "HelmEx":
 			w.helmExTalk(p, n)
+		case "SuitEx":
+			w.suitExTalk(p, n)
 		case "Quiz":
 			if dist > 2 {
 				return
