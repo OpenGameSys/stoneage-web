@@ -6,6 +6,7 @@
 // 原版 640×480 坐标的画面统一加 OFFSET_640 放到 800×600 中央。
 
 import { md5 } from "./md5.ts";
+import { forgetToken, loadResume, loadToken, rememberedToken, saveResume, saveToken, type LoginToken } from "./authtoken.ts";
 import { Actor } from "./field.ts";
 import type { Connection } from "./net.ts";
 import type { CharSummary, ServerGroup } from "./proto.gen.ts";
@@ -38,9 +39,12 @@ export interface App {
   confirm(text: string, then: (yes: boolean) => void): void; // 原版 commonYesNoWindow
   groups: ServerGroup[];
   lineName: string;
+  lineId: number;
   chars: CharSummary[];
   maxChars: number;
   enterGame(charId: number): void;
+  /** 叫服务端作废登录令牌（另开一条连线送 TokenRevoke，不影响现在的画面） */
+  revokeTokens(tokens: string[]): void;
 }
 
 export interface Screen {
@@ -60,9 +64,20 @@ export class LoginScreen implements Screen {
   // H5 新增的两个对话框（原版账号由官网注册、找回密码也在官网）：注册（账号 / 密码 / 确认密码 / 安全码）、找回密码（账号 / 安全码 / 新密码 / 确认）
   private dialog: "register" | "reset" | null = null;
   private fields: InputBox[] = [];
-  constructor(app: App) { this.app = app; }
+  // 记住我（H5 新增）：勾了的话登录后浏览器留着服务端发的令牌（authtoken.ts），下次打开自动登录；预设照上次
+  private remember = rememberedToken() !== null;
+  private active = false;  // 这个画面还开着（自动登录 / 重连的循环看它决定要不要继续）
+  private status = "";     // 自动登录 / 重新连接中的提示，开着时登录页的输入框藏起来
+  private cancelled = false;
+  private opts: { auto?: boolean; reconnect?: boolean };
+  /**
+   * auto：开页面时有令牌就自动登录（这个分页记着角色的话直接回到游戏里）；
+   * reconnect：断线后自动重连，每 3 秒试一次、最多 60 秒，回到断线前的角色
+   */
+  constructor(app: App, opts: { auto?: boolean; reconnect?: boolean } = {}) { this.app = app; this.opts = opts; }
 
   enter() {
+    this.active = true;
     this.id = new InputBox(this.app.canvas, 456, 154, 92, 16, { maxLength: 16 });
     this.pass = new InputBox(this.app.canvas, 456, 194, 92, 16, { password: true, maxLength: 64 });
     for (const box of [this.id, this.pass]) box.el.addEventListener("keydown", (e) => {
@@ -70,14 +85,91 @@ export class LoginScreen implements Screen {
       if (e.key === "Tab") { e.preventDefault(); (box === this.id ? this.pass : this.id).focus(); }
     });
     try { this.id.value = localStorage.getItem("sa-account") ?? ""; } catch {}
+    if ((this.opts.auto || this.opts.reconnect) && loadToken()) { void this.autoLogin(!!this.opts.reconnect); return; }
     setTimeout(() => (this.id.value ? this.pass : this.id).focus(), 0);
   }
 
-  leave() { this.id.remove(); this.pass.remove(); this.closeDialog(); }
+  leave() { this.active = false; this.id.remove(); this.pass.remove(); this.closeDialog(); }
+
+  private showInputs(on: boolean) { for (const b of [this.id, this.pass]) b.el.style.display = on ? "" : "none"; }
+
+  /**
+   * 用存着的令牌登录（TokenLogin）。令牌被拒（过期、改过密码、作废了）就清掉、回到输入密码；
+   * 连不上时 reconnect 模式每 3 秒再试，60 秒还不行就放弃。成功后这个分页记着角色就照原线路、原角色进游戏，否则到选线路。
+   */
+  private async autoLogin(reconnect: boolean) {
+    this.busy = true; this.cancelled = false;
+    this.showInputs(false);
+    const until = performance.now() + 60000;
+    let lastErr = "";
+    for (let n = 1; this.active && !this.cancelled; n++) {
+      this.status = reconnect ? `与服务器的连接中断，正在重新连接…（第 ${n} 次）` : "自动登录中…";
+      const tok = loadToken();
+      if (!tok) break;
+      try {
+        if (await this.tokenLogin(tok)) return; // 已经换到别的画面
+        // 令牌被拒：清掉，改用密码
+        forgetToken();
+        lastErr = "登录已过期，请重新输入密码。";
+        break;
+      } catch (e) {
+        lastErr = (e as Error).message;
+        this.app.disconnect();
+        if (!reconnect || performance.now() > until) break;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    if (!this.active) return;
+    this.busy = false; this.status = "";
+    this.showInputs(true);
+    if (this.cancelled) saveResume(null);
+    else if (lastErr) this.app.message(reconnect ? `与服务器的连接中断：${lastErr}` : lastErr, () => this.pass.focus());
+    setTimeout(() => (this.id.value ? this.pass : this.id).focus(), 0);
+  }
+
+  /** 送 TokenLogin 并接着走到选线路或游戏里；令牌被拒回 false，连线问题丢出错误 */
+  private async tokenLogin(tok: LoginToken): Promise<boolean> {
+    const net = await this.app.connect();
+    net.send({ t: "TokenLogin", account: tok.account, token: tok.token });
+    const r = await net.once("AuthResult");
+    if (!r.ok) return false;
+    saveToken({ account: tok.account, token: tok.token, remember: r.remember });
+    const list = await net.once("ServerList");
+    this.app.groups = list.groups;
+    const resume = loadResume();
+    if (resume && this.app.groups.some((g) => g.lines.some((l) => l.id === resume.line))) {
+      net.send({ t: "SelectLine", id: resume.line });
+      const sel = await net.once("LineSelected");
+      this.app.lineName = sel.name; this.app.lineId = sel.id;
+      net.send({ t: "CharList" });
+      await net.once("CharListResult");
+      if (this.app.chars.some((c) => c.id === resume.char)) {
+        this.app.enterGame(resume.char);
+        await net.once("EnterFloor"); // 进不去（服务端回 Error）就当这次没成功，重连模式会再试
+        return true;
+      }
+      this.app.go(new CharSelectScreen(this.app));
+      return true;
+    }
+    this.app.go(new LineScreen(this.app));
+    return true;
+  }
+
+  /** 勾 / 取消"记住我"：取消时马上清掉记住的令牌并叫服务端作废（也就是"切换帐号"） */
+  private toggleRemember() {
+    this.remember = !this.remember;
+    if (!this.remember) this.app.revokeTokens(forgetToken());
+  }
 
   frame() {
     const ui = this.app.ui;
     ui.image(CG.ID_PASS, 400, 300);
+    if (this.status) {
+      ui.text(502 - measure(this.status) / 2, 194, this.status, FONT.YELLOW);
+      if (ui.textButton(502 - measure("取　消") / 2, 224, "取　消", FONT.AQUA, "auto-cancel")) { this.cancelled = true; this.app.disconnect(); }
+      ui.bottomLine = this.opts.reconnect ? "按取消回到登录画面。" : "用记住的登录进入游戏，按取消改用密码。";
+      return;
+    }
     if (this.dialog) { this.dialogFrame(); return; }
     // 输入框所在的木框，点击时把焦点给对应输入框
     if (ui.hitBox(452, 150, 552, 172, "id", false) && ui.clicked("id")) this.id.focus();
@@ -91,9 +183,12 @@ export class LoginScreen implements Screen {
     // H5 新增：原版账号由官网注册，这里提供注册与找回密码的入口
     // 两个连结在账号 / 密码木框（x 452..552，中心 502）正下方居中，各占一行
     const cx = 502;
-    if (ui.textButton(cx - measure("注册新账号") / 2, 224, "注册新账号", FONT.YELLOW, "register")) this.openDialog("register");
+    const rem = `${this.remember ? "■" : "□"} 记住我`;
+    if (ui.textButton(cx - measure(rem) / 2, 224, rem, FONT.WHITE, "remember")) this.toggleRemember();
+    if (ui.hovered("remember")) ui.bottomLine = this.remember && rememberedToken() ? "取消就忘掉记住的登录（换别的帐号时用）。" : "这台电脑下次打开时自动登录（30 天）；公用电脑不要勾。";
+    if (ui.textButton(cx - measure("注册新账号") / 2, 246, "注册新账号", FONT.YELLOW, "register")) this.openDialog("register");
     if (ui.hovered("register")) ui.bottomLine = "填写账号、密码与安全码注册新账号。";
-    if (ui.textButton(cx - measure("找回密码") / 2, 246, "找回密码", FONT.AQUA, "reset")) this.openDialog("reset");
+    if (ui.textButton(cx - measure("找回密码") / 2, 268, "找回密码", FONT.AQUA, "reset")) this.openDialog("reset");
     if (ui.hovered("reset")) ui.bottomLine = "用注册时填的安全码重设密码。";
   }
 
@@ -181,6 +276,7 @@ export class LoginScreen implements Screen {
         this.closeDialog();
         this.id.value = account; this.pass.value = "";
         try { localStorage.setItem("sa-account", account); } catch {}
+        this.keepToken(account, r.token, false);
         const list = await net.once("ServerList");
         this.app.groups = list.groups;
         this.app.go(new LineScreen(this.app));
@@ -199,6 +295,13 @@ export class LoginScreen implements Screen {
     }
   }
 
+  /** 登录成功后留下服务端发的令牌；换掉的旧令牌（别的帐号的、以前记住的）叫服务端作废 */
+  private keepToken(account: string, token: string, remember: boolean) {
+    const old = forgetToken().filter((t) => t !== token);
+    if (old.length) this.app.revokeTokens(old);
+    if (token) saveToken({ account, token, remember });
+  }
+
   private async submit(kind: "Login") {
     if (this.busy) return;
     const account = this.id.value.trim(), password = this.pass.value;
@@ -207,10 +310,11 @@ export class LoginScreen implements Screen {
     this.busy = true;
     try {
       const net = await this.app.connect();
-      net.send({ t: kind, account, password: md5(password) }); // 只送 MD5，服务端只存、只比对这个值
+      net.send({ t: kind, account, password: md5(password), remember: this.remember }); // 只送 MD5，服务端只存、只比对这个值
       const r = await net.once("AuthResult");
       if (!r.ok) { this.app.message(r.message); return; }
       try { localStorage.setItem("sa-account", account); } catch {}
+      this.keepToken(account, r.token, r.remember);
       const list = await net.once("ServerList");
       this.app.groups = list.groups;
       this.app.go(new LineScreen(this.app));
@@ -247,7 +351,13 @@ export class LineScreen implements Screen {
       if (this.group >= 0) ui.text(ix + 70, iy, `${counts[i]}人`, FONT.GREEN);
     });
     if (ui.textButton(tx + (items.length >> 2) * 128, ty + 75, "  回上一页  ", FONT.YELLOW, "back")) {
-      if (this.group < 0) { this.app.disconnect(); this.app.go(new LoginScreen(this.app)); }
+      if (this.group < 0) {
+        // 回登录页等于登出这个帐号：这个分页的断线重连令牌作废（记住我的留着，登录页取消勾选才忘掉）
+        saveResume(null);
+        const t = loadToken();
+        if (t && !t.remember) { forgetToken(); this.app.revokeTokens([t.token]); }
+        this.app.disconnect(); this.app.go(new LoginScreen(this.app));
+      }
       else this.group = -1;
     }
     ui.bottomLine = this.group < 0 ? "请选择大区。" : "请选择线路。";
@@ -260,7 +370,7 @@ export class LineScreen implements Screen {
     const net = this.app.net, line = this.app.groups[this.group].lines[i];
     net.send({ t: "SelectLine", id: line.id });
     const sel = await net.once("LineSelected");
-    this.app.lineName = sel.name;
+    this.app.lineName = sel.name; this.app.lineId = sel.id;
     net.send({ t: "CharList" });
     await net.once("CharListResult");
     this.busy = false;

@@ -87,6 +87,11 @@ type Store interface {
 	SetSecret(ctx context.Context, name, secret string) error
 	// AccountInfo 是系统窗口"个人信息"要的：账号名、注册时间、有没有设安全码
 	AccountInfo(ctx context.Context, id int64) (AccountInfo, error)
+	// 登录令牌（token.go）：IssueToken 发一个新令牌（remember 是"记住我"的长期令牌）；TokenLogin 用账号名 + 令牌登录，
+	// 对不上或过期回 ErrBadLogin，成功顺便延长期限，并回这个令牌是不是"记住我"的；RevokeToken 作废一个令牌（不存在也不算错）
+	IssueToken(ctx context.Context, accountID int64, remember bool) (string, error)
+	TokenLogin(ctx context.Context, name, token string) (Account, bool, error)
+	RevokeToken(ctx context.Context, token string) error
 	AccountExists(ctx context.Context, name string) (bool, error)
 	ListCharacters(ctx context.Context, accountID int64) ([]Character, error)
 	CreateCharacter(ctx context.Context, c Character) (Character, error)
@@ -194,6 +199,9 @@ var migrations = []string{
 	`ALTER TABLE characters ADD COLUMN luck_time INTEGER NOT NULL DEFAULT 0`,
 	`ALTER TABLE accounts ADD COLUMN secret BLOB NOT NULL DEFAULT X''`,
 	`ALTER TABLE characters ADD COLUMN trans_eq INTEGER NOT NULL DEFAULT 0`,
+	`CREATE TABLE IF NOT EXISTS login_tokens (hash BLOB PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id),
+		remember INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS login_tokens_account ON login_tokens(account_id)`,
 }
 
 // OpenSQLite 打开（必要时创建）数据库文件。
@@ -249,8 +257,10 @@ func (s *sqliteStore) ResetPassword(ctx context.Context, name, secret, password 
 	if subtle.ConstantTimeCompare(stored, passwordKey(secret)) != 1 {
 		return ErrBadLogin
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE accounts SET pass_hash = ?, pass_salt = X'' WHERE id = ?`, passwordKey(password), id)
-	return err
+	if _, err = s.db.ExecContext(ctx, `UPDATE accounts SET pass_hash = ?, pass_salt = X'' WHERE id = ?`, passwordKey(password), id); err != nil {
+		return err
+	}
+	return s.revokeAccountTokens(ctx, id) // 密码换了：记住的登录都作废
 }
 
 // AccountInfo 是账号的基本资料。
@@ -274,7 +284,12 @@ func (s *sqliteStore) AccountInfo(ctx context.Context, id int64) (AccountInfo, e
 }
 
 func (s *sqliteStore) SetPassword(ctx context.Context, name, password string) error {
-	return s.setAccountField(ctx, "pass_hash", name, passwordKey(password))
+	if err := s.setAccountField(ctx, "pass_hash", name, passwordKey(password)); err != nil {
+		return err
+	}
+	// 密码换了（玩家自己改、GM /setpw）：记住的登录都作废
+	_, err := s.db.ExecContext(ctx, `DELETE FROM login_tokens WHERE account_id = (SELECT id FROM accounts WHERE name = ?)`, name)
+	return err
 }
 
 func (s *sqliteStore) SetSecret(ctx context.Context, name, secret string) error {

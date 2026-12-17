@@ -484,7 +484,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 			Status: x.Status, Guardian: x.Guardian, Combo: x.Combo, ActorHp: x.ActorHP, MpDamage: x.MPDamage, Guarded: x.Guarded,
 			PetDamage: x.PetDamage, RideHp: x.RideHP, Fall: x.Fall, Effect: x.Effect, ActorMp: x.ActorMP, Shoot: x.Shoot, Fly: x.Fly,
 			ActorPetDamage: x.ActorPetDamage, ActorRideHp: x.ActorRideHP, ActorFall: x.ActorFall,
-			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att})
+			Name: x.Name, Sprite: x.Sprite, Level: x.Level, MaxHp: x.MaxHP, Att: x.Att, Stat: x.Stat, StatVal: x.StatVal})
 	}
 	for _, m := range room.members {
 		m.client.Send(msg)

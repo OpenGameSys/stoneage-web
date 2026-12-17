@@ -165,3 +165,62 @@ func TestAccountInfoAndChange(t *testing.T) {
 		t.Fatalf("连错后应锁住：%v", m)
 	}
 }
+
+// 登录令牌：密码登录时发令牌（记住我的另外标 remember），新连线用账号 + 令牌登录；作废后、改密码后都不能再用；
+// 库里只存杂凑、令牌不能拿去登别的账号。
+func TestTokenLogin(t *testing.T) {
+	url := startServer(t)
+	c := dial(t, url)
+	register(t, c, "keeper")
+	d := dial(t, url)
+	d.send(&proto.Login{Account: "keeper", Password: testPw, Remember: true})
+	m := d.expect("AuthResult")
+	tok, _ := m["token"].(string)
+	if m["ok"] != true || len(tok) != 64 || m["remember"] != true {
+		t.Fatalf("记住我登录应拿到令牌：%v", m)
+	}
+	d.expect("ServerList")
+
+	e := dial(t, url)
+	e.send(&proto.TokenLogin{Account: "keeper", Token: tok})
+	if m := e.expect("AuthResult"); m["ok"] != true || m["remember"] != true {
+		t.Fatalf("令牌应能登录：%v", m)
+	}
+	e.expect("ServerList")
+	e.send(&proto.SelectLine{ID: 1})
+	e.expect("LineSelected") // 真的算登录了
+
+	f := dial(t, url)
+	f.send(&proto.TokenLogin{Account: "keeper", Token: strings.Repeat("0", 64)})
+	if m := f.expect("AuthResult"); m["ok"] != false {
+		t.Fatalf("错的令牌不能登录：%v", m)
+	}
+	f.send(&proto.TokenLogin{Account: "withother", Token: tok})
+	if m := f.expect("AuthResult"); m["ok"] != false {
+		t.Fatalf("令牌不能登录别的账号：%v", m)
+	}
+	// 作废（没登录也能送）
+	f.send(&proto.TokenRevoke{Token: tok})
+	g := dial(t, url)
+	g.send(&proto.TokenLogin{Account: "keeper", Token: tok})
+	if m := g.expect("AuthResult"); m["ok"] != false {
+		t.Fatalf("作废后不能再用：%v", m)
+	}
+	// 不记住也发令牌（只给断线重连用）；改密码后作废
+	h := dial(t, url)
+	h.send(&proto.Login{Account: "keeper", Password: testPw})
+	m = h.expect("AuthResult")
+	tok2, _ := m["token"].(string)
+	if len(tok2) != 64 || m["remember"] == true {
+		t.Fatalf("不记住也要有断线重连用的令牌：%v", m)
+	}
+	h.expect("ServerList")
+	const newPw = "5d41402abc4b2a76b9719d911017c592"
+	h.send(&proto.ChangePassword{Old: testPw, Password: newPw})
+	h.expect("AccountResult")
+	k := dial(t, url)
+	k.send(&proto.TokenLogin{Account: "keeper", Token: tok2})
+	if m := k.expect("AuthResult"); m["ok"] != false {
+		t.Fatalf("改密码后令牌应作废：%v", m)
+	}
+}

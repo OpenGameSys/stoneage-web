@@ -103,6 +103,32 @@ func TestPetExt(t *testing.T) {
 	})
 }
 
+// 转生过的宠物：Born 是转生后 1 级的数值，GetLevel 照原版留着捕获时的等级，推算要从 1 级起算。
+func TestPetExtAfterRebirth(t *testing.T) {
+	w, db, g := setup(t)
+	ene := petEnemy(t, g, 1)
+	c, _ := petOwner(t, w, db, "extr", 30, 100)
+	id := int(c.ID)
+	slot := givePet(t, w, id, ene, 1)
+	w.Do(func() {
+		p := w.players[id].pets.Pets[slot]
+		p.GetLevel, p.Trans = 30, 1 // 像 30 级抓来、转生过一次（petReborn 变回 1 级并重记 Born）
+		p.Born = &[4]int{p.Vital, p.Str, p.Tgh, p.Dex}
+		x := w.petExt(p)
+		d, _ := w.petDerive(p)
+		if len(x.Init) != 4 || x.Init[0] != d.Atk || x.Init[3] != d.HP {
+			t.Errorf("转生后 1 级的推算值 %v 应等于现在的 攻%d HP%d", x.Init, d.Atk, d.HP)
+		}
+		w.petGainExp(nil, p, w.game.Battle.NextLevelExp(10))
+		if x = w.petExt(p); len(x.Real) != 4 || x.Real[0] <= 0 {
+			t.Errorf("转生后升级（%d 级，没超过捕获等级 30）也应有实际成长：%+v", p.Level, x.Real)
+		}
+		if x.GetLevel != 30 {
+			t.Errorf("捕获等级照原版保留：%d", x.GetLevel)
+		}
+	})
+}
+
 // 新的 GM 指令都要回一句话；清单只给 GM。
 func TestGMCommandsReplyAndLists(t *testing.T) {
 	w, db, g := setup(t)
@@ -147,7 +173,15 @@ func TestGMCommandsReplyAndLists(t *testing.T) {
 		if p := w.players[id].pets.Pets[0]; p == nil || p.Level != 10 {
 			t.Errorf("宠物应升到 10 级：%+v", p)
 		}
+		w.players[id].pets.Pets[0].LimitLevel = 15
 	})
+	// 目标超过宠物的等级上限（LIMITLEVEL）：升到上限就停，不能卡死世界协程
+	if r := run("/petlv 0 30"); !strings.Contains(r, "现在 15 级") {
+		t.Errorf("/petlv 应停在等级上限 15：%s", r)
+	}
+	if r := run("/petlv 0 40"); !strings.Contains(r, "等级上限") {
+		t.Errorf("已到上限再升应说明：%s", r)
+	}
 	w.GmListReq(id, "item")
 	w.GmListReq(id, "player")
 	w.Do(func() {})

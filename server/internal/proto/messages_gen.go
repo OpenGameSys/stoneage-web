@@ -148,6 +148,8 @@ type BattleEvent struct {
 	Level          int    `json:"level,omitempty"`
 	MaxHp          int    `json:"maxHp,omitempty"`
 	Att            string `json:"att,omitempty"`
+	Stat           int    `json:"stat,omitempty"`
+	StatVal        int    `json:"statVal,omitempty"`
 }
 
 type ShopItem struct {
@@ -397,9 +399,23 @@ func (*ChangeSecret) MsgType() string { return "ChangeSecret" }
 type Login struct {
 	Account  string `json:"account,omitempty"`
 	Password string `json:"password,omitempty"`
+	Remember bool   `json:"remember,omitempty"`
 }
 
 func (*Login) MsgType() string { return "Login" }
+
+type TokenLogin struct {
+	Account string `json:"account,omitempty"`
+	Token   string `json:"token,omitempty"`
+}
+
+func (*TokenLogin) MsgType() string { return "TokenLogin" }
+
+type TokenRevoke struct {
+	Token string `json:"token,omitempty"`
+}
+
+func (*TokenRevoke) MsgType() string { return "TokenRevoke" }
 
 type SelectLine struct {
 	ID int `json:"id,omitempty"`
@@ -880,8 +896,10 @@ type Error struct {
 func (*Error) MsgType() string { return "Error" }
 
 type AuthResult struct {
-	OK      bool   `json:"ok,omitempty"`
-	Message string `json:"message,omitempty"`
+	OK       bool   `json:"ok,omitempty"`
+	Message  string `json:"message,omitempty"`
+	Token    string `json:"token,omitempty"`
+	Remember bool   `json:"remember,omitempty"`
 }
 
 func (*AuthResult) MsgType() string { return "AuthResult" }
@@ -1204,6 +1222,10 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &ChangeSecret{}
 	case "Login":
 		m = &Login{}
+	case "TokenLogin":
+		m = &TokenLogin{}
+	case "TokenRevoke":
+		m = &TokenRevoke{}
 	case "SelectLine":
 		m = &SelectLine{}
 	case "CharList":

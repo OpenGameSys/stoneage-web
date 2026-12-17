@@ -3,7 +3,8 @@
 import { Assets } from "./assets.ts";
 import { Sound, setSfx } from "./audio.ts";
 import { MAP_BGM } from "./soundtable.ts";
-import { Connection, trafficRates } from "./net.ts";
+import { CLOSE_KICKED, Connection, trafficRates } from "./net.ts";
+import { loadResume, loadToken, saveResume } from "./authtoken.ts";
 import { Field, MIND_KEEP, MOVE, dirTo, type Label } from "./field.ts";
 import { Renderer } from "./renderer.ts";
 import { LineScreen, CharSelectScreen, LoginScreen, type App, type Screen, CG } from "./screens.ts";
@@ -16,7 +17,7 @@ import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetSelect } from "./petshop.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
-import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
+import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CBattleStart, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
 const ASSETS = params.get("assets") ?? "/assets/";
@@ -243,19 +244,23 @@ function drawNpcWindow(win: S2CNpcWindow, lines: string[]) {
 
 const app: App = {
   ui, canvas, net: null,
-  groups: [] as ServerGroup[], lineName: "", chars: [] as CharSummary[], maxChars: 2,
+  groups: [] as ServerGroup[], lineName: "", lineId: 0, chars: [] as CharSummary[], maxChars: 2,
   async connect() {
     if (app.net) return app.net;
     const c = new Connection(WS_URL);
     if (params.has("debug")) c.log = (d, m) => console.debug(d, m);
-    c.onClose = (reason) => {
+    c.onClose = (reason, code) => {
       if (app.net !== c) return;
+      // 在游戏里断线（不是被踢：在别处登录、被 GM 请下线……那种是 1008）而且有这个分页的登录令牌：自动重连回原来的角色
+      const reconnect = field !== null && code !== CLOSE_KICKED && loadToken() !== null && loadResume() !== null;
       app.net = null;
       field = null;
       battle = null;
-      app.go(new LoginScreen(app));
-      app.message(`与服务器的连接中断：${reason}`);
-      reloadIfStale();
+      pendingBattle = null;
+      if (!reconnect) saveResume(null);
+      app.go(new LoginScreen(app, { reconnect }));
+      if (!reconnect) app.message(`与服务器的连接中断：${reason}`);
+      reloadIfStale(); // 服务端换了新版就整页重载（重载后照 sa.resume 自动回到游戏里）
     };
     c.on("Error", (m) => { if (m.code !== "rate") app.message(m.message); });
     c.on("CharListResult", (m) => { app.chars = m.chars; app.maxChars = m.maxChars; });
@@ -299,7 +304,9 @@ const app: App = {
       if (!m.used && party.filter((p) => p).length <= 1) clearParty(); // 空位时才算剩几个人（kubun == 0）
       if (field) field.follower = partyActive() && party[0]?.id !== field.self?.id;
     });
-    c.on("HelpFlag", (m) => battle?.setHelp(m.on));
+    pendingBattle = null;
+    const battleMsg = (f: () => void) => { if (pendingBattle) pendingBattle.queue.push(f); else f(); };
+    c.on("HelpFlag", (m) => battleMsg(() => battle?.setHelp(m.on)));
     // 决斗结束（RD）：回到地图后显示 DP 结果
     c.on("DuelResult", (m) => { pendingDuel = m; });
     // 交易（lssproto_TD_recv）
@@ -321,9 +328,13 @@ const app: App = {
     c.on("AddressUpdate", (m) => { for (const e of m.entries) addressBook[e.slot] = e; mailWnd()?.update(m.entries); });
     // 收到邮件：SE 101（netproc.cpp lssproto_MSG_recv）
     c.on("MailRecv", (m) => { audio.se(101); mailWnd()?.receive(m.index, m.date, m.text, m.petSprite >= 0 ? { sprite: m.petSprite, level: m.petLevel, name: m.petName } : null, m.itemImage); });
-    c.on("BattleJoin", (m) => battle?.join(m));
+    c.on("BattleJoin", (m) => battleMsg(() => battle?.join(m)));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
     c.on("BattleStart", (m) => {
+      if (battle) { pendingBattle = { start: m, queue: [] }; return; }
+      startBattle(m);
+    });
+    const startBattle = (m: S2CBattleStart) => {
       if (!(screen instanceof FieldScreen) || !field) return;
       const back = screen;
       field.target = null;
@@ -365,17 +376,21 @@ const app: App = {
           if (!quick) app.go(back);
           if (pendingDuel) { back.showDuelResult(pendingDuel.delta, pendingDuel.dp); pendingDuel = null; }
           else if (end?.result === "win" && !quick) back.showResult(end); // 原版：回到地图后显示战斗结果窗口（快速战斗只写在聊天栏）
+          // 收尾期间到的下一场：现在回到地图了，开打并补上排着的消息
+          const next = pendingBattle;
+          pendingBattle = null;
+          if (next) { startBattle(next.start); for (const f of next.queue) f(); }
         },
       }, m);
       const b = battle;
       // 戰鬥畫面物件註冊 leave 鉤子，保證在任何情境下切換離開戰鬥畫面皆會重置戰鬥狀態。
       if (!quick) app.go({
         frame: (now) => { if (field) updatePalette(now, field.palette); b.frame(now); },
-        leave: () => { if (battle === b) battle = null; },
+        leave: () => { if (battle === b) { battle = null; pendingBattle = null; } },
       });
-    });
-    c.on("BattleTurn", (m) => battle?.onTurn(m));
-    c.on("BattleEnd", (m) => {
+    };
+    c.on("BattleTurn", (m) => battleMsg(() => battle?.onTurn(m)));
+    c.on("BattleEnd", (m) => battleMsg(() => {
       const pvp = battle?.pvp ?? false;
       battle?.onEnd(m);
       // 原版开着"经验显示"时在聊天栏写：得到经验：[自己：N LvUp!]（决斗没有经验，只有 DP 的结果窗口）
@@ -385,7 +400,7 @@ const app: App = {
         if (m.items?.length) s += `得到物品：[${m.items.map((n) => ` ${n} `).join("")}]`;
         chat(s.trim(), FONT.YELLOW);
       }
-    });
+    }));
     // 村民：说一句话（原版 CHAR_talkToCli，显示在聊天栏并冒头顶气泡）；告示牌：弹窗显示全文
     c.on("NpcWindow", (m) => {
       shop.close();
@@ -425,10 +440,18 @@ const app: App = {
     field.showNames = settings.names;
     selfStatus = null;
     battle = null;
+    pendingBattle = null;
     gmItems = [];
     chatLog.length = 0;
     audio.fadeOutBgm(); // 选好人物：选人物的音乐淡出（PROC_CHAR_LOGIN_START）
     app.net.send({ t: "CharEnter", id });
+    saveResume({ line: app.lineId, char: id }); // 断线重连、重载页面时回到这个角色（authtoken.ts）
+  },
+  revokeTokens(tokens) {
+    if (!tokens.length) return;
+    // 另开一条连线送，送完就关：不动现在的连线（登录页可能还没连线，连了又会被服务端 30 秒没登录踢掉）
+    const c = new Connection(WS_URL);
+    c.once("Hello").then(() => { for (const token of tokens) c.send({ t: "TokenRevoke", token }); c.close(); }, () => {});
   },
 };
 
@@ -446,6 +469,11 @@ let etcFlag = 0;
 let mailLamp = false; // 有没看过的邮件（CG_FIELD_MAIL_LAMP 闪）
 let mailPetNo = -1;   // 邮件宠物（pc.mailPetNo，只在客户端）
 let pendingDuel: { delta: number; dp: number } | null = null; // RD：决斗打完要显示的 DP
+// 上一场的战斗画面还在收尾（BattleEnd 之后约 600 ms 才回地图）时，服务端可能已经开了下一场（组队时队长先回地图就遇敌、
+// 诱魔等原地遇敌）：这时的 BattleStart 不能丢（丢了人回到地图、头上 VS 一直不消，服务端却当他在战斗里），
+// 先记下来，连同之后到的这场战斗的消息（偷袭时第一回合紧跟着 BattleStart 来），等 finish 回到地图再开打。
+// 战斗画面没走 finish 就被换掉（登出、断线、进地图）时一起清掉，不然之后的战斗消息会一直排着
+let pendingBattle: { start: S2CBattleStart; queue: (() => void)[] } | null = null;
 let addressBook: AddressEntry[] = [];
 let familyStatus: S2CFamilyStatus | null = null; // F 状态（家族、职位、频道）
 let gmItems: GmItem[] = []; // GM 指令选单（不是 GM 时是空的）
@@ -584,8 +612,10 @@ class FieldScreen implements Screen {
     canvas,
     logout: () => {
       app.net?.send({ t: "Logout" });
+      saveResume(null); // 自己登出：断线重连不要再回到这个角色
       field = null;
       battle = null;
+      pendingBattle = null;
       app.go(new CharSelectScreen(app));
     },
     settingsChanged: () => { if (field) { field.hideOthers = settings.hideOthers; field.showNames = settings.names; } applyCursor(); audio.apply(); },
@@ -1018,7 +1048,7 @@ function drawLoading(text: string, p: number) {
     ctx2d.fillText(`资源加载失败：${(e as Error).message}`, 20, 30);
     return;
   }
-  app.go(new LoginScreen(app));
+  app.go(new LoginScreen(app, { auto: true })); // 有记住的登录（或这个分页重载前的登录）就自动登录
   requestAnimationFrame(frame);
   // 原版鼠标光标（CG_MOUSE_CURSOR，原版画在鼠标点 +16,+16 处）。做成 CSS 光标由系统绘制，不随帧率卡顿
   const cur = await assets.imageCanvas(CG.MOUSE_CURSOR);

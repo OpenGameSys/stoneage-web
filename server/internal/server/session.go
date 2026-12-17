@@ -39,6 +39,9 @@ var accountRe = regexp.MustCompile(`^[A-Za-z0-9_]{3,16}$`)
 // passwordRe：客户端送来的是密码的 MD5（32 位十六进制，client/src/md5.ts）；密码本身的长度（8..64）由客户端检查
 var passwordRe = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 
+// tokenRe：登录令牌是 32 字节随机数的十六进制（store/token.go）
+var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // Line 是一条线路（原版的一台 gmsv）。同一大区的线路共用账号与角色，但世界互相独立。
 type Line struct {
 	ID    int
@@ -219,6 +222,15 @@ func (s *session) handle(ctx context.Context, m proto.Message) {
 		s.Send(&proto.Pong{Seq: p.Seq, ServerTime: int(time.Now().Unix())})
 		return
 	}
+	if r, ok := m.(*proto.TokenRevoke); ok {
+		// 作废登录令牌（"切换帐号"、取消记住我）：拿得到令牌就有权作废它，登录前后都收；不回结果
+		if tokenRe.MatchString(r.Token) {
+			if err := s.srv.Store.RevokeToken(ctx, r.Token); err != nil {
+				s.log.Error("作废登录令牌失败", "err", err)
+			}
+		}
+		return
+	}
 	if s.account.ID != 0 && s.handleAccount(ctx, m) {
 		return
 	}
@@ -319,7 +331,7 @@ func (s *session) handleAuth(ctx context.Context, m proto.Message) {
 			return
 		}
 		s.account = a
-		s.Send(&proto.AuthResult{OK: true, Message: "注册成功"})
+		s.Send(&proto.AuthResult{OK: true, Message: "注册成功", Token: s.issueToken(ctx, false)})
 		s.sendServerList()
 	case *proto.ResetPassword:
 		// 找回密码：账号 + 安全码 → 新密码。安全码连错 AuthFailLimit 次锁住（来源 IP 与账号名各算，和登录一样每次加倍）
@@ -381,11 +393,48 @@ func (s *session) handleAuth(ctx context.Context, m proto.Message) {
 		lim.ok(ipKey)
 		lim.ok(accKey)
 		s.account = a
-		s.Send(&proto.AuthResult{OK: true, Message: "登录成功"})
+		s.Send(&proto.AuthResult{OK: true, Message: "登录成功", Token: s.issueToken(ctx, m.Remember), Remember: m.Remember})
+		s.sendServerList()
+	case *proto.TokenLogin:
+		// 用登录令牌登录（记住我、断线自动重连）：令牌对不上、过期、已作废都只说"请重新输入密码"；
+		// 来源 IP 一样按连错次数锁（令牌有 256 位，猜不到，这里只是不让人拿来白白查库）
+		lim := s.srv.limiter()
+		ipKey := "tok:" + s.ip
+		if d := lim.locked(ipKey); d > 0 {
+			s.Send(&proto.AuthResult{OK: false, Message: fmt.Sprintf("错误次数太多，请 %d 分钟后再试", int(d.Minutes())+1)})
+			return
+		}
+		if !accountRe.MatchString(m.Account) || !tokenRe.MatchString(m.Token) {
+			s.Send(&proto.AuthResult{OK: false, Message: "登录已过期，请重新输入密码"})
+			return
+		}
+		a, remember, err := st.TokenLogin(ctx, m.Account, m.Token)
+		if err != nil {
+			if !errors.Is(err, store.ErrBadLogin) {
+				s.log.Error("令牌登录失败", "err", err)
+			}
+			lim.fail(ipKey)
+			s.Send(&proto.AuthResult{OK: false, Message: "登录已过期，请重新输入密码"})
+			return
+		}
+		lim.ok(ipKey)
+		s.account = a
+		s.log.Info("用登录令牌登录", "account", a.Name, "remember", remember)
+		s.Send(&proto.AuthResult{OK: true, Message: "登录成功", Token: m.Token, Remember: remember})
 		s.sendServerList()
 	default:
 		s.fail("not_logged_in", "请先登录")
 	}
+}
+
+// issueToken 发一个登录令牌给刚登录的连线（失败只记日志、回空字串：客户端就只是不能记住 / 自动重连）
+func (s *session) issueToken(ctx context.Context, remember bool) string {
+	t, err := s.srv.Store.IssueToken(ctx, s.account.ID, remember)
+	if err != nil {
+		s.log.Error("发登录令牌失败", "err", err)
+		return ""
+	}
+	return t
 }
 
 // sendServerList 对应原客户端的大区/线路选择（selectGroup / selectServer）。

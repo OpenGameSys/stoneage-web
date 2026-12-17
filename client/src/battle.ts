@@ -490,8 +490,8 @@ export class BattleScreen {
         // BD|…|d1 3..6："攻 上升N％" 绿字在目标 y-64（oft.cpp 5527-5600 damage_num 37-40）
         const t = this.fighters.get(e.target) ?? a;
         const name = ["回避", "攻", "防", "敏"][e.stat - 37] ?? "";
-        // 数值没下发（旧服务端或字段被 omitempty 吞掉）时不弹提示，免得出现「下降NaN%」
-        if (Number.isFinite(e.statVal)) {
+        // 数值是 0（fillDefaults 补的，或旧服务端没送）时不弹提示，免得出现「下降0％」
+        if (e.statVal) {
           steps.push(this.waitStep(350, (now) => { this.popup(t, now, { text: `${name} ${e.statVal > 0 ? "上升" : "下降"}${Math.abs(e.statVal)}％`, color: FONT.GREEN, dy: 16 }); }));
         }
         break;

@@ -43,6 +43,11 @@ func (w *World) petExt(p *Pet) proto.PetExt {
 	x.Std = t.Base[:]
 	// 捕获时的体腕耐敏：新抓的宠物记在 Born；旧存档没有，按成长率 + 平均 2.5 点随机推算
 	getLv := max(1, p.GetLevel)
+	// 转生过的宠物：petReborn 把 Born 改记成转生后 1 级的体腕耐敏，GetLevel 却照原版留着捕获时的等级（CHAR_PETGETLV，宠物店卖价要用），
+	// 所以推算的起点要从 1 级算，不然 1 级推算值偏掉、等级没超过捕获等级时实际成长也不显示
+	if p.Trans > 0 && p.Born != nil {
+		getLv = 1
+	}
 	grow0 := float64((getLv-1)*t.LvUpPoint + t.InitNum)
 	var born [4]float64
 	for k := range born {
