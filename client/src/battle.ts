@@ -83,7 +83,7 @@ const battleSpeed = () => speedMul;
 const FX = { MIRROR: 100650, BARRIER: 100651, ABSORB: 100652, STAR: 100501, REVERSE: 100556, FIELD: 100600, ATR_ICON: 25131 };
 const SKILL_ICON: Record<number, number> = { 1: 26514, 2: 101415, 3: 101403, 4: 101404, 5: 101402, 6: 101405, 7: 101408, 8: 101409, 9: 101407, 10: 101410, 11: 25869, 12: 101418 };
 const MISSILE = { ARROW: 25630, STONE: 25785, STONE_SHADOW: 25786, AXE: 100504, AXE_SHADOW: 100505, BOOMERANG: 100502, SPEED: 32 };
-const ANGRY = 8; // loadsprbin.h ANIM_ANGRY
+const HAPPY = 7, ANGRY = 8; // loadsprbin.h ANIM_HAPPY / ANIM_ANGRY
 
 // PETSKILL_TARGET_*（pet_skill.h）与 PETSKILL_FIELD_MAP
 const T_MYSELF = 0, T_OTHER = 1, T_ALLMYSIDE = 2, T_ALLOTHERSIDE = 3, T_ALL = 4, T_NONE = 5, T_WITHOUTME = 6, T_WITHOUTMEANDPET = 7;
@@ -762,52 +762,118 @@ export class BattleScreen {
   }
 
   /**
-   * 捕捉（oft.cpp 35..45）：走到敌人面前做攻击动作，命中帧冒"Capture!"，然后拖着敌人往回走；
-   * 成功时回到原位冒"Get!!"、敌人消失；失败时敌人挣脱，冒"Fail..."、生气一下再走回去。
+   * 捕捉（oft.cpp case 35..46，逐帧照原版的速度）：
+   * 35 冲到敌人面前（ATR_SPD 32：每帧 8 像素、走路动画两倍速，离 64 像素停下）→ 36 攻击，命中帧放挨打声（play_damage）、冒"Capture"，
+   * 敌人进 45：播挨打动作、每帧转一个方向（转转转）→ 37 停 60 帧 → 38 两人都以 ATR_SPD 8（每帧 2 像素）往回走，敌人一路跟着主人转；
+   * 成功：到原位冒"Get"、放抓宠音乐（play_bgm(0)）、高兴 255 帧（44），敌人转到这时才消失；
+   * 失败：拖回来的路上每帧 1/101 的机会挣脱（38 的 Rnd(0,100)），走到原位还没挣脱就在原位挣脱；挣脱时冒"Fail"（40），
+   * 敌人以每帧 4 像素走回原位（46），主人生气 100 帧（41；半路挣脱时先转身朝敌人），半路的再以每帧 8 像素走回原位，站着等敌人回去（42）。
    */
   private captureSteps(a: Fighter, e: BattleEvent): Step[] {
     const t = this.fighters.get(e.target);
     if (!t) return [];
-    const front = (): [number, number] => {
-      const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
-      return [t.homeX + dx / len * 50, t.homeY + dy / len * 50];
-    };
-    const steps: Step[] = [this.moveStep(a, front, 350)];
-    let hit = false, at = 0;
+    const steps: Step[] = [];
+    // 35：冲过去
+    let rush: Step | null = null;
     steps.push((now) => {
-      if (at === 0) {
-        at = now;
-        a.dir = dirToward(t.x - a.x, t.y - a.y);
-        a.play(ANIM.ATTACK, now, false, () => { hit = true; this.popup(a, this.vnow, { icon: CG.ICON_CAPTURE }); });
+      if (!rush) {
+        const dx = a.homeX - t.homeX, dy = a.homeY - t.homeY, len = Math.hypot(dx, dy) || 1;
+        const x = t.homeX + dx / len * 64, y = t.homeY + dy / len * 64;
+        a.walkFast = true;
+        rush = this.moveStep(a, () => [x, y], Math.hypot(x - a.x, y - a.y) / 8 * FRAME);
       }
-      if (!hit && now - at > 2500) hit = true;
-      return hit && now - at > 500;
+      if (!rush(now)) return false;
+      a.walkFast = false;
+      return true;
     });
-    // 拖着敌人往回走：敌人跟在身后
-    const pull = e.ok ? 1 : 0.4;
-    const ax = a.x, ay = a.y;
-    let from = 0;
+    /** 朝 (x, y) 走 px 像素（gemini），到了回传 true */
+    const toward = (f: Fighter, x: number, y: number, px: number): boolean => {
+      const dx = x - f.x, dy = y - f.y, d = Math.hypot(dx, dy);
+      if (d <= px) { f.x = x; f.y = y; return true; }
+      f.x += dx / d * px; f.y += dy / d * px;
+      return false;
+    };
+    let phase: "attack" | "wait" | "drag" | "angry" | "back" | "stand" | "happy" = "attack";
+    let at = 0, last = 0, spinAt = -1, spinDir = 0, escaped = false, midway = false, enemyHome = false;
+    const grab = (now: number) => {
+      if (spinAt >= 0) return;
+      sfx(damageSe(a.hitMarker), a.x); // play_damage
+      this.popup(a, now, { icon: CG.ICON_CAPTURE });
+      t.motion = null;
+      spinAt = now; spinDir = t.dir;
+      t.play(ANIM.DAMAGE, now, true);
+    };
+    const escape = (now: number, mid: boolean) => { // 40
+      escaped = true; midway = mid;
+      this.popup(a, now, { icon: CG.ICON_FAIL });
+      t.dir = dirToward(t.homeX - t.x, t.homeY - t.y);
+      t.play(ANIM.WALK, now, true);
+      if (mid) a.dir = (a.dir + 4) & 7; // 转身朝着挣脱的敌人
+      a.play(ANGRY, now, true);
+      phase = "angry"; at = now;
+    };
     steps.push((now) => {
-      if (from === 0) { from = now; a.play(ANIM.WALK, now, true); t.play(ANIM.WALK, now, true); a.dir = (a.dir + 4) & 7; }
-      const k = Math.min(1, (now - from) / 900) * pull;
-      a.x = ax + (a.homeX - ax) * k; a.y = ay + (a.homeY - ay) * k;
-      t.x = t.homeX + (a.x - ax); t.y = t.homeY + (a.y - ay);
-      return now - from >= 900 * pull;
+      const k = last ? (now - last) / FRAME * battleSpeed() : 0; // 这一步经过了几个原版的帧
+      last = now;
+      if (spinAt >= 0 && !escaped) t.dir = (spinDir + Math.floor((now - spinAt) / FRAME)) & 7; // 45：每帧转一个方向
+      if (escaped && !enemyHome && toward(t, t.homeX, t.homeY, 4 * k)) { // 46
+        enemyHome = true; t.dir = t.homeDir(); t.play(ANIM.STAND, now, true);
+      }
+      switch (phase) {
+        case "attack": // 36
+          if (at === 0) {
+            at = now;
+            a.dir = dirToward(t.x - a.x, t.y - a.y);
+            a.play(ANIM.ATTACK, now, false, () => grab(this.vnow));
+          }
+          if (spinAt < 0 && now - at > 2500) grab(now); // 动画没载入、没有命中帧
+          if (spinAt >= 0 && a.idle(this.host.assets, now)) { phase = "wait"; at = now; a.play(ANIM.STAND, now, true); }
+          return false;
+        case "wait": // 37
+          if (now - at < 60 * FRAME) return false;
+          phase = "drag";
+          a.dir = dirToward(a.homeX - a.x, a.homeY - a.y);
+          a.play(ANIM.WALK, now, true);
+          return false;
+        case "drag": { // 38：拖回来
+          const home = toward(a, a.homeX, a.homeY, 2 * k);
+          if (!escaped) toward(t, a.x, a.y, 2 * k);
+          if (home) {
+            a.dir = a.homeDir();
+            if (e.ok) {
+              phase = "happy"; at = now;
+              this.popup(a, now, { icon: CG.ICON_GET });
+              a.play(HAPPY, now, true);
+              if (a.f.slot === this.me && !this.quick) this.host.captured(); // play_bgm(0)，255 帧后换回战斗音乐
+            } else escape(now, false);
+          } else if (!e.ok && Math.random() < 1 - Math.pow(100 / 101, k)) escape(now, true);
+          return false;
+        }
+        case "angry": // 41
+          if (now - at < 100 * FRAME) return false;
+          if (midway) {
+            phase = "back";
+            a.dir = (a.dir + 4) & 7;
+            a.walkFast = true;
+            a.play(ANIM.WALK, now, true);
+          } else { phase = "stand"; a.play(ANIM.STAND, now, true); }
+          return false;
+        case "back": // 回到 38，ATR_SPD 32
+          if (!toward(a, a.homeX, a.homeY, 8 * k)) return false;
+          a.walkFast = false;
+          a.dir = a.homeDir();
+          a.play(ANIM.STAND, now, true);
+          phase = "stand";
+          return false;
+        case "stand": // 42：等敌人走回原位
+          return enemyHome;
+        case "happy": // 44
+          if (now - at < 255 * FRAME) return false;
+          t.gone = true;
+          a.play(ANIM.STAND, now, true);
+          return true;
+      }
     });
-    if (e.ok) {
-      steps.push(this.waitStep(900, (now) => {
-        a.play(ANIM.STAND, now, true); a.dir = a.homeDir();
-        t.gone = true;
-        this.popup(a, now, { icon: CG.ICON_GET });
-        if (a.f.slot === this.me && !this.quick) this.host.captured(); // 抓到宠物的音乐（oft.cpp 8675：play_bgm(0)）
-      }));
-    } else {
-      steps.push(this.waitStep(700, (now) => { this.popup(a, now, { icon: CG.ICON_FAIL }); a.play(ANGRY, now, true); }));
-      steps.push((now) => { t.play(ANIM.STAND, now, true); return true; });
-      steps.push(this.moveStep(t, () => [t.homeX, t.homeY], 300));
-      steps.push(this.moveStep(a, () => [a.homeX, a.homeY], 300, false));
-      steps.push(this.waitStep(80, () => { a.dir = a.homeDir(); t.dir = t.homeDir(); }));
-    }
     return steps;
   }
 
