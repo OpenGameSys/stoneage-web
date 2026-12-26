@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/script"
 	"sa/server/internal/server"
 	"sa/server/internal/store"
 	"sa/server/internal/world"
@@ -84,6 +85,17 @@ func main() {
 				families = w.Families()
 			}
 			w.ShareFamilies(families)
+			if cfg.Scripts != "" {
+				if err := w.EnableScripts(script.Config{
+					ScriptsDir: cfg.Scripts,
+					CPULimit:   uint64(cfg.ScriptCPULimit),
+					MemLimitMB: cfg.ScriptMemLimitMB,
+					Log:        log.With("line", gname+n),
+				}); err != nil {
+					log.Error("加载 Lua 脚本失败", "line", gname+n, "dir", cfg.Scripts, "err", err)
+					os.Exit(1)
+				}
+			}
 			lines = append(lines, &server.Line{ID: id, Group: gname, Name: n, World: w})
 			wg.Add(1)
 			go func() { w.Run(ctx); wg.Done() }()

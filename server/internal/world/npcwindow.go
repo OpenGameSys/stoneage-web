@@ -39,8 +39,9 @@ type npcWindow struct {
 	kind        string
 	buttons     int
 	cost, event int
-	slot, pet   int   // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
-	ids         []int // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	slot, pet   int    // 道具开的窗口（npc 为 0）：道具栏格位、宠物栏格位
+	ids         []int  // 选人的窗口（选队伍、选要加入的战斗）列出的玩家
+	scriptToken uint64 // Lua 脚本窗口回调令牌
 }
 
 func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text string) {
@@ -57,16 +58,28 @@ func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
 		}
 		win := p.window
 		p.window = nil
-		if win.npc == 0 {
-			w.itemWindowReply(p, win, button, data)
-			return
-		}
 		// 文字窗口只认窗口上有的按钮（原版不检查，OK 窗口回传"是"也会照"是"处理）
 		if (win.kind == "message" || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
 			return
 		}
-		n := w.floors[p.floor][npcID]
-		if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
+		var n *entity
+		if win.npc > 0 {
+			n = w.floors[p.floor][npcID]
+			if n == nil || n.npc == nil || max(abs(n.x-p.x), abs(n.y-p.y)) > 1+4 {
+				return
+			}
+		}
+		if win.scriptToken > 0 {
+			if win.kind == "select" && button != 0 && button&^win.buttons != 0 {
+				return
+			}
+			if w.scripts != nil {
+				w.scripts.OnWindowReply(p.id, win.scriptToken, scriptWindowReply(win, button, data))
+			}
+			return
+		}
+		if win.npc == 0 {
+			w.itemWindowReply(p, win, button, data)
 			return
 		}
 		switch n.npc.Function {

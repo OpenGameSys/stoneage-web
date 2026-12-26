@@ -90,6 +90,8 @@ var gmMenu = []proto.GmItem{
 	{Group: "管理", Cmd: "/kick", Name: "踢下线", Args: []string{"角色"}, Kinds: []string{"player"}},
 	{Group: "管理", Cmd: "/setpw", Name: "改密码", Args: []string{"角色", "新密码"}, Kinds: []string{"player", ""}, Hint: "替在线玩家的账号改密码（8..64 位；给忘了安全码的人用）"},
 	{Group: "管理", Cmd: "/setsecret", Name: "改安全码", Args: []string{"角色", "安全码"}, Kinds: []string{"player", ""}, Hint: "替在线玩家的账号改安全码（4..32 位）"},
+	{Group: "管理", Cmd: "/reloadlua", Name: "重载脚本", Hint: "重新加载 Lua 脚本（失败时保持原脚本继续运行）"},
+	{Group: "管理", Cmd: "/lua", Name: "脚本指令", Args: []string{"子命令"}, Kinds: []string{""}, Defaults: []string{"siege status"}, Hint: "执行 Lua 注册的 GM 子命令（如 siege start now）"},
 }
 
 // GmCommand 是 GM 指令选单送来的指令。不是 GM 的角色送来的一律不执行（客户端本来就没有选单，只记一笔）。
@@ -966,6 +968,33 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			t.muteUntil = w.now().Add(time.Duration(m) * time.Minute)
 			gmReply(t, fmt.Sprintf("你被 GM 禁言 %d 分钟", m))
 			reply("%s 禁言 %d 分钟", t.name, m)
+		}
+	case "/reloadlua":
+		if w.scripts == nil {
+			reply("脚本未启用")
+			return true
+		}
+		stats, err := w.scripts.Reload()
+		if err != nil {
+			reply("重载脚本失败：%v", err)
+			return true
+		}
+		reply("脚本重载成功（耗时 %s，模块 %d，动态 NPC %d，定时器 %d）", stats.Duration.Round(time.Millisecond), stats.Modules, stats.DynamicNPC, stats.Timers)
+	case "/lua":
+		if w.scripts == nil {
+			reply("脚本未启用")
+			return true
+		}
+		subcmd, args := splitLuaCommand(strings.TrimPrefix(text, f[0]))
+		if subcmd == "" {
+			w.sendLuaCommandHelp(e)
+			return true
+		}
+		handled, errMsg := w.scripts.OnCommand(e.id, e.gm, subcmd, args)
+		if errMsg != "" {
+			reply("%s", errMsg)
+		} else if !handled {
+			reply("未知的 /lua 子命令：%s", subcmd)
 		}
 
 	default:

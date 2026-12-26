@@ -18,6 +18,7 @@ import (
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/script"
 	"sa/server/internal/store"
 )
 
@@ -158,6 +159,13 @@ type World struct {
 	inboxMu sync.Mutex
 	inbox   []func()
 	wake    chan struct{}
+
+	scripts          script.Engine
+	scriptKV         map[string]string
+	scriptNPCs       map[int]*entity
+	scriptFootprints map[int][]bool
+	nextScriptNpcID  int
+	scriptWinSeq     int
 }
 
 // New 创建一条线路的世界。seed 决定 NPC 的随机出生位置（不同线路的 NPC 站位可以不同）。
@@ -229,9 +237,19 @@ func (w *World) Run(ctx context.Context) {
 	}
 	busTick := time.NewTicker(busStep)
 	defer busTick.Stop()
+	var scriptTick *time.Ticker
+	var scriptC <-chan time.Time
+	if w.scripts != nil {
+		scriptTick = time.NewTicker(200 * time.Millisecond)
+		defer scriptTick.Stop()
+		scriptC = scriptTick.C
+	}
 	for {
 		select {
 		case <-ctx.Done():
+			if w.scripts != nil {
+				w.safe(w.scripts.Close)
+			}
 			for _, e := range w.players {
 				w.save(e)
 				w.saveProgress(e)
@@ -257,6 +275,12 @@ func (w *World) Run(ctx context.Context) {
 			w.safe(w.sweepGround)
 			w.safe(w.tickPlayers)
 			w.safe(w.tickWars)
+		case now := <-scriptC:
+			w.safe(func() {
+				if w.scripts != nil {
+					w.scripts.Tick(now)
+				}
+			})
 		}
 	}
 }
@@ -369,6 +393,9 @@ func (w *World) Enter(c store.Character, cl Client) {
 		if e.gm {
 			cl.Send(&proto.GmMenu{Items: w.gmMenuItems()})
 		}
+		if w.scripts != nil {
+			w.scripts.OnLogin(e.id)
+		}
 		w.log.Info("上线", "char", e.name, "floor", e.floor, "x", e.x, "y", e.y, "gm", e.gm)
 	})
 }
@@ -444,6 +471,9 @@ func (w *World) leave(e *entity) {
 	if o := w.followPetOf(e); o != nil {
 		w.pickupFollowPet(e, o) // 下线收回溜着的宠物（栏位满了就留在地上，回来还能右键收回）
 	}
+	if w.scripts != nil {
+		w.scripts.OnLogout(e.id)
+	}
 	w.removeFromFloor(e)
 	delete(w.players, e.id)
 	w.notifyLoginLogout(e, false)
@@ -491,7 +521,7 @@ func (w *World) Move(charID, x, y, dir int) {
 		w.broadcastMove(e)
 		w.partyFollow(e, ox, oy)
 		w.petFollowStep(e) // 溜着的宠物跟上来
-		e.stay = false // 走一步就不再原地遇敌（clearStayEncount）
+		e.stay = false     // 走一步就不再原地遇敌（clearStayEncount）
 		w.rollEncounter(e)
 	})
 }
@@ -747,6 +777,12 @@ func (w *World) Talk(charID, npcID int) {
 			}
 			w.face(p, n)
 			w.actionTalk(p, n)
+		case "Lua":
+			if dist > 3 || w.scripts == nil {
+				return
+			}
+			w.face(p, n)
+			w.scripts.OnNpcTalk(p.id, n.id)
 		}
 	})
 }
@@ -868,6 +904,9 @@ func (w *World) Chat(charID int, channel, text string, color, area int) {
 		}
 		if strings.HasPrefix(text, "/tell ") { // 密语（char_talk.c OneByOneTkChannel，_TELLCHANNEL）
 			w.tell(e, strings.TrimSpace(text[len("/tell "):]), color)
+			return
+		}
+		if w.tryPublicScriptCommand(e, text) {
 			return
 		}
 		msg := &proto.ChatMsg{Channel: channel, FromID: e.id, From: e.name, Text: text, Color: color}
