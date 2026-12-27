@@ -3,6 +3,7 @@ module sa/server
 go 1.27.1
 
 require (
+	github.com/arnodel/golua v0.4.1
 	github.com/coder/websocket v1.8.15
 	golang.org/x/text v0.43.0
 	gopkg.in/yaml.v3 v3.0.1

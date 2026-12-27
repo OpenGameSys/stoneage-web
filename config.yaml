@@ -17,6 +17,9 @@ log: info                 # 日志等级：debug / info / warn / error
 tlsCert: ""              # 给了证书与私钥（PEM）就用 HTTPS / WSS；对外开放时一定要有，不然账号密码是明文
 tlsKey: ""
 maxChars: 2               # 每个账号的角色位（原版 2，最多 8）
+scripts: ""               # Lua 脚本目录（例如 scripts；空字串不启用）
+# scriptCpuLimit: 0       # 每次 Lua 回调的 CPU 指令上限（0 使用预设值）
+# scriptMemLimitMB: 0     # 每次 Lua 回调的内存上限 MiB（0 使用预设值）
 
 # 游戏规则（没写的项目用原版的值；时间以秒为单位）
 rules:

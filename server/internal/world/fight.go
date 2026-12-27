@@ -334,6 +334,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 			room.timer.Stop()
 		}
 		w.endWatchers(room)
+		w.finishRoomEscape(room)
 	}
 }
 
@@ -517,6 +518,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 			room.timer.Stop()
 		}
 		w.endWatchers(room) // 全跑光了：观战的人也回地图
+		w.finishRoomEscape(room)
 		return
 	}
 	w.armTurnTimer(room, len(ev))
@@ -586,7 +588,17 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	room.members = nil
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
-		room.onEnd(result, members)
+		cb := room.onEnd
+		room.onEnd = nil
+		cb(result, members)
+	}
+}
+
+func (w *World) finishRoomEscape(room *battleRoom) {
+	if room.onEnd != nil {
+		cb := room.onEnd
+		room.onEnd = nil
+		cb("escape", nil)
 	}
 }
 
@@ -656,6 +668,13 @@ func (w *World) endMember(e *entity, win int) string {
 		w.sendPets(e)
 	}
 	w.saveProgress(e)
+	if w.scripts != nil {
+		npcID := 0
+		if ft.room.npc != nil {
+			npcID = ft.room.npc.id
+		}
+		w.scripts.OnBattleEnd(e.id, res.Result, npcID)
+	}
 	return res.Result
 }
 
@@ -744,6 +763,9 @@ func (w *World) gainExp(e *entity, exp int) int {
 	c.Charm = min(100, c.Charm+ups*CharmPerLevel)
 	if fame > 0 {
 		w.earnFame(e, fame)
+	}
+	if ups > 0 && w.scripts != nil {
+		w.scripts.OnLevelUp(e.id, c.Level-ups, c.Level)
 	}
 	return ups
 }
@@ -913,6 +935,7 @@ func (w *World) abandonBattle(e *entity) {
 			room.timer.Stop()
 		}
 		w.endWatchers(room)
+		w.finishRoomEscape(room)
 	default:
 		w.tryResolve(room)
 	}

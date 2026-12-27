@@ -18,20 +18,23 @@ import (
 
 // 文件里的相对路径都以 config.yaml 所在的目录为准。
 type Config struct {
-	Warnings []string `yaml:"-"` // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
-	Addr     string      `yaml:"addr"`    // 监听地址
-	Data     string      `yaml:"data"`    // 原版 gmsv 数据（含 map/ 与 npc/）
-	DB       string      `yaml:"db"`      // SQLite 数据库文件
-	Assets   string      `yaml:"assets"`  // 导出的网页资源（tools/asset-export 生成）
-	Client   string      `yaml:"client"`  // 客户端页面（含 index.html 与 dist/）
-	Origins  []string    `yaml:"origins"` // 额外允许的页面来源（默认只允许同源）
-	GMs      []string    `yaml:"gms"`     // GM 的账号名（可以多个）：有 GM 指令选单、能用 GM 指令
-	Groups   []LineGroup `yaml:"groups"`  // 大区与线路
-	TLSCert  string      `yaml:"tlsCert"` // 给了就用 HTTPS / WSS（PEM 证书与私钥；对外时账号密码才不是明文）
-	TLSKey   string      `yaml:"tlsKey"`
-	Log      string      `yaml:"log"`      // 日志等级：debug / info / warn / error
-	MaxChars int         `yaml:"maxChars"` // 每个账号的角色位（原版 2）
-	Rules    RulesConfig `yaml:"rules"`    // 游戏规则（world.Rules）
+	Warnings         []string    `yaml:"-"`       // 读设定时发现的问题（写错层级、不认得的项目），开机时记进日志
+	Addr             string      `yaml:"addr"`    // 监听地址
+	Data             string      `yaml:"data"`    // 原版 gmsv 数据（含 map/ 与 npc/）
+	DB               string      `yaml:"db"`      // SQLite 数据库文件
+	Assets           string      `yaml:"assets"`  // 导出的网页资源（tools/asset-export 生成）
+	Client           string      `yaml:"client"`  // 客户端页面（含 index.html 与 dist/）
+	Origins          []string    `yaml:"origins"` // 额外允许的页面来源（默认只允许同源）
+	GMs              []string    `yaml:"gms"`     // GM 的账号名（可以多个）：有 GM 指令选单、能用 GM 指令
+	Groups           []LineGroup `yaml:"groups"`  // 大区与线路
+	TLSCert          string      `yaml:"tlsCert"` // 给了就用 HTTPS / WSS（PEM 证书与私钥；对外时账号密码才不是明文）
+	TLSKey           string      `yaml:"tlsKey"`
+	Log              string      `yaml:"log"`              // 日志等级：debug / info / warn / error
+	MaxChars         int         `yaml:"maxChars"`         // 每个账号的角色位（原版 2）
+	Scripts          string      `yaml:"scripts"`          // Lua 脚本目录（空字串不启用）
+	ScriptCPULimit   int         `yaml:"scriptCpuLimit"`   // 每次 Lua 回调 CPU 指令上限（0 使用预设值）
+	ScriptMemLimitMB int         `yaml:"scriptMemLimitMB"` // 每次 Lua 回调内存上限 MiB（0 使用预设值）
+	Rules            RulesConfig `yaml:"rules"`            // 游戏规则（world.Rules）
 }
 
 // RulesConfig 是 config.yaml 的 rules，对应 world.Rules（时间都以秒为单位）。没写的项目用原版的值。
@@ -191,28 +194,40 @@ func loadConfig() (Config, string, error) {
 		}
 	}
 	base := filepath.Dir(path)
-	for _, p := range []*string{&cfg.Data, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey} {
+	if err := finalizeConfig(&cfg, base); err != nil {
+		return cfg, path, err
+	}
+	return cfg, path, nil
+}
+
+func finalizeConfig(cfg *Config, base string) error {
+	for _, p := range []*string{&cfg.Data, &cfg.DB, &cfg.Assets, &cfg.Client, &cfg.TLSCert, &cfg.TLSKey, &cfg.Scripts} {
 		if *p != "" && !filepath.IsAbs(*p) {
 			*p = filepath.Join(base, *p)
 		}
 	}
 	if (cfg.TLSCert == "") != (cfg.TLSKey == "") {
-		return cfg, path, errors.New("tlsCert 与 tlsKey 要一起给")
+		return errors.New("tlsCert 与 tlsKey 要一起给")
 	}
-
+	if cfg.ScriptCPULimit < 0 {
+		return errors.New("scriptCpuLimit 不能是负数")
+	}
+	if cfg.ScriptMemLimitMB < 0 {
+		return errors.New("scriptMemLimitMB 不能是负数")
+	}
 	if len(cfg.Groups) == 0 {
-		return cfg, path, errors.New("groups 至少要有一个大区")
+		return errors.New("groups 至少要有一个大区")
 	}
 	for _, g := range cfg.Groups {
 		if g.Name == "" || len(g.Lines) == 0 {
-			return cfg, path, fmt.Errorf("大区 %q 要有名字和至少一条线路", g.Name)
+			return fmt.Errorf("大区 %q 要有名字和至少一条线路", g.Name)
 		}
 	}
 	if cfg.MaxChars < 1 || cfg.MaxChars > 8 {
-		return cfg, path, errors.New("maxChars 要在 1..8")
+		return errors.New("maxChars 要在 1..8")
 	}
 	if _, err := cfg.Rules.world(); err != nil {
-		return cfg, path, err
+		return err
 	}
-	return cfg, path, nil
+	return nil
 }

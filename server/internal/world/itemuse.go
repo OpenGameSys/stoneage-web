@@ -64,6 +64,9 @@ func (w *World) ItemUse(charID, slot, target int) {
 		if def == nil {
 			return
 		}
+		if w.scripts != nil && w.scripts.HasItemHook(def.ID) && w.scripts.OnItemUse(e.id, slot, def.ID, target) {
+			return
+		}
 		if def.UseFunc == "ITEM_useLearnRideCode" {
 			w.learnRideItem(e, slot, def)
 			return
